@@ -1,0 +1,325 @@
+package mg.onemanband;
+
+/** Séquenceur et mixage stéréo. Le temps est compté en échantillons. */
+public final class Engine {
+    private static final int VOICES = 96;
+    private final int rate;
+    private final float[][] voice = new float[VOICES][];
+    private final int[] voicePos = new int[VOICES], voiceCh = new int[VOICES];
+    private final float[] voiceGain = new float[VOICES];
+    private int nextVoice;
+    private SoundBank bank;
+
+    private Style style = Style.demo();
+    private boolean playing, ending;
+    private int section = Style.MAIN, main = 0, pending = -1, pos, countTick = -1;
+    private double untilNext;
+    private int countBars, bars;
+    public int bpm = 100, countInBars = 1, dynamics = 1;
+    public float master = 1;
+    public boolean autoFill = true, click = false, splitClick = false, crashOnBreak = true;
+    public float clickVolume = .7f;
+    public final boolean[] mute = new boolean[Kit.CHANNELS], solo = new boolean[Kit.CHANNELS];
+    public final float[] volume = new float[Kit.CHANNELS], pan = new float[Kit.CHANNELS];
+
+    private Song song;
+    private int step, barsDone;
+    private boolean held;
+
+    public Engine(int rate) {
+        this.rate = rate;
+        bank = new SoundBank(rate);
+        resetMix();
+    }
+
+    /** Ajoute une note à un instant ; crée la section si besoin. */
+    public synchronized void addNote(int sec, int tick, int note) {
+        if (style.sections[sec] == null) style.sections[sec] = new Pattern(Pattern.PPQ * 4, 1);
+        style.sections[sec].add(tick, Kit.channelFor(note), 100, note);
+    }
+
+    public synchronized void resetMix() {
+        for (int c = 0; c < Kit.CHANNELS; c++) { volume[c] = 1; pan[c] = 0; mute[c] = false; solo[c] = false; }
+    }
+
+    public synchronized void setBank(SoundBank b) {
+        for (int i = 0; i < VOICES; i++) voice[i] = null;
+        bank = b;
+    }
+
+    public synchronized SoundBank bank() { return bank; }
+
+    /** null = mode libre. */
+    public synchronized void setSong(Song s) {
+        stop();
+        song = s != null && !s.steps.isEmpty() ? s : null;
+        step = 0; barsDone = 0; held = false;
+    }
+
+    public synchronized Style style() { return style; }
+
+    public synchronized void setStyle(Style s) {
+        playing = false; ending = false; pending = -1; song = null;
+        style = s; bpm = s.bpm; main = 0; section = Style.MAIN;
+    }
+
+    public synchronized Pattern pattern(int i) { return style.sections[i]; }
+
+    /** Bascule une case ; crée la section si elle manque. */
+    public synchronized void toggle(int sec, int tick, int ch) {
+        if (style.sections[sec] == null) style.sections[sec] = new Pattern(Pattern.PPQ * 4, 1);
+        style.sections[sec].toggle(tick, ch);
+    }
+
+    private boolean usable(int i) { return style.sections[i] != null && !style.sections[i].isEmpty(); }
+
+    public synchronized boolean start(boolean withIntro) {
+        if (song != null) {
+            if (step >= song.steps.size()) step = 0;
+            int sec = song.steps.get(step)[0];
+            if (!usable(sec)) return false;
+            section = sec; held = false; barsDone = 0;
+            if (sec >= Style.MAIN && sec < Style.FILL) main = sec - Style.MAIN;
+        } else {
+            if (!usable(Style.MAIN + main)) return false;
+            section = withIntro && usable(Style.INTRO) ? Style.INTRO : Style.MAIN + main;
+        }
+        pos = 0; pending = -1; ending = false; untilNext = 0;
+        countBars = countInBars;
+        countTick = countBars > 0 ? 0 : -1;
+        bars = 0;
+        playing = true;
+        return true;
+    }
+
+    /** Arrêt des frappes ; les sons en cours finissent de résonner. */
+    public synchronized void stop() { playing = false; ending = false; pending = -1; }
+
+    /**
+     * Reprise en cas d'erreur : coupe, redonne le décompte (au moins 1 mesure) et relance la section
+     * depuis le début. Pendant le décompte on peut encore choisir une autre variation.
+     */
+    public synchronized boolean restart() {
+        if (!playing) return false;
+        int sec = song != null ? song.steps.get(step)[0] : section == Style.INTRO ? Style.INTRO : Style.MAIN + main;
+        if (!usable(sec)) return false;
+        section = sec; pos = 0; pending = -1; ending = false; held = false; barsDone = 0; bars = 0;
+        countBars = Math.max(1, countInBars);
+        countTick = 0;
+        untilNext = 0;
+        return true;
+    }
+
+    /** Fill immédiat puis passage à la variation v, même si l'auto-fill est coupé. */
+    public synchronized boolean fillTo(int v) {
+        if (v < 0 || v > 3 || !playing || countTick >= 0 || section == Style.ENDING || !usable(Style.MAIN + v) || !usable(Style.FILL + v)) return false;
+        if (song != null) held = true;
+        main = v;
+        startFill(v);
+        return true;
+    }
+
+    public synchronized int bar() { return bars + 1; }
+
+    public synchronized void breakNow() {
+        if (!playing) return;
+        stop();
+        if (crashOnBreak) trigger(7, 110, Kit.noteFor(7));
+    }
+
+    public synchronized boolean selectMain(int v) {
+        if (v < 0 || v > 3 || !usable(Style.MAIN + v)) return false;
+        if (!playing) { main = v; section = Style.MAIN + v; return true; }
+        if (countTick >= 0) { main = v; section = Style.MAIN + v; pending = -1; held = song != null; return true; }
+        if (song != null) held = true;
+        if (v == main && section == Style.MAIN + v) { pending = -1; return true; }
+        main = v;
+        if (autoFill && countTick < 0 && section >= Style.MAIN && section < Style.ENDING && usable(Style.FILL + v)) startFill(v);
+        else pending = Style.MAIN + v;
+        return true;
+    }
+
+    /** Force n'importe quelle section à la mesure suivante. */
+    public synchronized boolean force(int sec) {
+        if (sec < 0 || sec >= Style.COUNT || !usable(sec)) return false;
+        if (sec >= Style.MAIN && sec < Style.FILL) return selectMain(sec - Style.MAIN);
+        if (!playing) return false;
+        if (song != null) held = true;
+        if (sec == Style.ENDING) end(); else pending = sec;
+        return true;
+    }
+
+    public synchronized boolean fill() {
+        if (!playing || countTick >= 0 || section == Style.ENDING || !usable(Style.FILL + main)) return false;
+        startFill(main);
+        return true;
+    }
+
+    private void startFill(int v) {
+        pos %= style.sections[section].barTicks;
+        section = Style.FILL + v;
+        pos %= style.sections[section].length;
+        pending = -1;
+    }
+
+    public synchronized void end() {
+        if (!playing) return;
+        if (usable(Style.ENDING) && countTick < 0) ending = true; else stop();
+    }
+
+    /** Étape précédente (-1) ou suivante (+1) de la chanson. */
+    public synchronized boolean move(int delta) {
+        if (song == null) return selectMain((main + delta + 4) % 4);
+        int to = step + delta;
+        if (to < 0 || to >= song.steps.size() || !usable(song.steps.get(to)[0])) return false;
+        step = to; held = false;
+        if (playing && countTick >= 0) enter(song.steps.get(to)[0]);
+        else if (playing) pending = song.steps.get(to)[0];
+        barsDone = 0;
+        return true;
+    }
+
+    /** Décale la phase ; positif = retarde. */
+    public synchronized void nudge(int millis) { if (playing) untilNext += rate * millis / 1000.0; }
+
+    public synchronized String status() {
+        String where = "";
+        if (song != null) {
+            int[] now = song.steps.get(Math.min(step, song.steps.size() - 1));
+            where = "  |  étape " + (step + 1) + "/" + song.steps.size() + (held ? " (retenue)" : " mesure " + (barsDone + 1) + "/" + now[1]);
+            if (step + 1 < song.steps.size()) where += "  puis " + Style.NAMES[song.steps.get(step + 1)[0]];
+        }
+        if (!playing) return "Arrêté - " + (song != null ? song.name : Style.NAMES[Style.MAIN + main]) + where;
+        if (countTick >= 0) return "Décompte..." + where;
+        String next = ending ? "  >  Ending" : pending >= 0 ? "  >  " + Style.NAMES[pending]
+            : section >= Style.FILL && section < Style.ENDING ? "  >  " + Style.NAMES[Style.MAIN + main] : "";
+        return Style.NAMES[section] + next + where;
+    }
+
+    /** Section jouée, -1 à l'arrêt ou pendant le décompte. */
+    public synchronized int current() { return playing && countTick < 0 ? section : -1; }
+
+    /** Section attendue à la prochaine barre, -1 si aucune. */
+    public synchronized int queued() {
+        if (!playing) return -1;
+        if (ending) return Style.ENDING;
+        if (pending >= 0) return pending;
+        return section >= Style.FILL && section < Style.ENDING ? Style.MAIN + main : -1;
+    }
+
+    public synchronized int beats() {
+        Pattern p = style.sections[section];
+        return p == null ? 4 : Math.max(1, p.barTicks / Pattern.PPQ);
+    }
+
+    /** Temps en cours dans la mesure, -1 à l'arrêt. */
+    public synchronized int beat() {
+        Pattern p = style.sections[section];
+        if (!playing || p == null) return -1;
+        int tick = Math.max(0, (countTick >= 0 ? countTick : pos) - 1);
+        return tick % p.barTicks / Pattern.PPQ;
+    }
+
+    public synchronized boolean isPlaying() { return playing; }
+
+    private void trigger(int ch, int velocity, int note) {
+        if (ch == 3) for (int i = 0; i < VOICES; i++) if (voiceCh[i] == 4) voice[i] = null;
+        int slot = -1;
+        for (int i = 0; i < VOICES && slot < 0; i++) if (voice[i] == null) slot = i;
+        if (slot < 0) { slot = nextVoice; nextVoice = (nextVoice + 1) % VOICES; }
+        voice[slot] = ch == Kit.CHANNELS ? bank.clickSound : bank.sound(ch, note, velocity);
+        voicePos[slot] = 0; voiceCh[slot] = ch; float v = velocity / 127f;
+        voiceGain[slot] = (ch == Kit.CHANNELS || dynamics == 1 ? v : dynamics == 0 ? .8f : (float) Math.pow(v, 1.8)) * .6f;
+    }
+
+    private boolean audible(int ch) {
+        boolean anySolo = false;
+        for (boolean b : solo) anySolo |= b;
+        return !mute[ch] && (!anySolo || solo[ch]);
+    }
+
+    private void enter(int sec) {
+        section = sec; pos = 0; pending = -1;
+        if (sec >= Style.MAIN && sec < Style.FILL) main = sec - Style.MAIN;
+    }
+
+    /** Appelé à chaque barre de mesure. Renvoie faux quand le morceau est fini. */
+    private boolean boundary(Pattern p) {
+        if (section == Style.ENDING && !ending && song == null) return pos < p.length;
+        if (ending) { enter(Style.ENDING); ending = false; return true; }
+        if (pending >= 0) { enter(pending); barsDone = 0; return true; }
+        if (song != null && !held) {
+            barsDone++;
+            int[] now = song.steps.get(step);
+            if (barsDone >= now[1]) {
+                if (++step >= song.steps.size()) { step = 0; barsDone = 0; return false; }
+                barsDone = 0;
+                int next = song.steps.get(step)[0];
+                if (usable(next)) enter(next);
+                return true;
+            }
+            // Fill manuel terminé : retour à la section de l'étape.
+            if (section != now[0] && section >= Style.FILL && section < Style.ENDING) { enter(usable(now[0]) ? now[0] : Style.MAIN + main); return true; }
+        } else if (section >= Style.FILL && section < Style.ENDING) {
+            if (usable(Style.MAIN + main)) enter(Style.MAIN + main);
+            return true;
+        } else if (section == Style.INTRO && pos >= p.length && usable(Style.MAIN + main)) {
+            enter(Style.MAIN + main);
+            return true;
+        }
+        if (pos >= p.length) pos = 0;
+        return true;
+    }
+
+    private void tick() {
+        Pattern p = style.sections[section];
+        if (p == null) { stop(); return; }
+        if (countTick >= 0) {
+            if (countTick < p.barTicks * countBars) {
+                if (countTick % Pattern.PPQ == 0) trigger(Kit.CHANNELS, countTick % p.barTicks == 0 ? 127 : 80, 0);
+                countTick++;
+                return;
+            }
+            countTick = -1;
+        }
+        if (pos > 0 && (pos % p.barTicks == 0 || pos >= p.length)) {
+            bars++;
+            if (!boundary(p)) { stop(); return; }
+            p = style.sections[section];
+            if (p == null) { stop(); return; }
+            if (pos >= p.length) pos = 0;
+        }
+        if (click && pos % Pattern.PPQ == 0) trigger(Kit.CHANNELS, pos % p.barTicks == 0 ? 110 : 70, 0);
+        if (p.at(pos) != null) for (int[] h : p.at(pos)) if (audible(h[0])) trigger(h[0], h[1], h[2]);
+        pos++;
+    }
+
+    /** out = stéréo entrelacée. */
+    public synchronized void render(short[] out) {
+        double perTick = rate * 60.0 / (Math.max(30, Math.min(300, bpm)) * (double) Pattern.PPQ);
+        for (int n = 0; n + 1 < out.length; n += 2) {
+            if (playing) {
+                while (playing && untilNext <= 0) { tick(); untilNext += perTick; }
+                untilNext -= 1;
+            }
+            float left = 0, right = 0;
+            for (int i = 0; i < VOICES; i++) {
+                if (voice[i] == null) continue;
+                float x = voice[i][voicePos[i]] * voiceGain[i];
+                int ch = voiceCh[i];
+                if (ch == Kit.CHANNELS) {
+                    x *= clickVolume;
+                    left += x;
+                    if (!splitClick) right += x;
+                } else {
+                    x *= volume[ch];
+                    if (!splitClick) left += x * Math.min(1, 1 - pan[ch]);
+                    right += x * (splitClick ? 1 : Math.min(1, 1 + pan[ch]));
+                }
+                if (++voicePos[i] >= voice[i].length) voice[i] = null;
+            }
+            out[n] = (short) (Math.tanh(left * master) * 32000);
+            out[n + 1] = (short) (Math.tanh(right * master) * 32000);
+        }
+    }
+}
