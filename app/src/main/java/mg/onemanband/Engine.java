@@ -6,7 +6,13 @@ public final class Engine {
     private final int rate;
     private final float[][] voice = new float[VOICES][];
     private final int[] voicePos = new int[VOICES], voiceCh = new int[VOICES];
-    private final float[] voiceGain = new float[VOICES];
+    private final float[] voiceGain = new float[VOICES], voiceEnv = new float[VOICES];
+    private final int[] voiceNote = new int[VOICES];
+    private final boolean[] released = new boolean[VOICES];
+    private final float[] level = new float[Kit.CHANNELS];
+    private float limit = 1, peak;
+    /** Résonance des sons hors cymbales : 0 longue, 1 normale, 2 courte. */
+    public int tail = 1;
     private int nextVoice;
     private SoundBank bank;
 
@@ -223,13 +229,29 @@ public final class Engine {
     public synchronized boolean isPlaying() { return playing; }
 
     private void trigger(int ch, int velocity, int note) {
-        if (ch == 3) for (int i = 0; i < VOICES; i++) if (voiceCh[i] == 4) voice[i] = null;
+        if (ch == 3) for (int i = 0; i < VOICES; i++) if (voiceCh[i] == 4) released[i] = true;
+        // Une nouvelle frappe coupe l'ancienne (en fondu) pour éviter l'empilement qui sature.
+        if (ch < Kit.CHANNELS) {
+            int keep = ch == 7 || ch == 8 ? 1 : 0, same = 0;
+            for (int i = 0; i < VOICES; i++) if (voice[i] != null && voiceCh[i] == ch && voiceNote[i] == note && !released[i]) same++;
+            for (int i = 0; i < VOICES && same > keep; i++)
+                if (voice[i] != null && voiceCh[i] == ch && voiceNote[i] == note && !released[i]) { released[i] = true; same--; }
+        }
         int slot = -1;
         for (int i = 0; i < VOICES && slot < 0; i++) if (voice[i] == null) slot = i;
         if (slot < 0) { slot = nextVoice; nextVoice = (nextVoice + 1) % VOICES; }
         voice[slot] = ch == Kit.CHANNELS ? bank.clickSound : bank.sound(ch, note, velocity);
-        voicePos[slot] = 0; voiceCh[slot] = ch; float v = velocity / 127f;
-        voiceGain[slot] = (ch == Kit.CHANNELS || dynamics == 1 ? v : dynamics == 0 ? .8f : (float) Math.pow(v, 1.8)) * .6f;
+        voicePos[slot] = 0; voiceCh[slot] = ch; voiceNote[slot] = note; released[slot] = false; voiceEnv[slot] = 1;
+        float v = velocity / 127f;
+        voiceGain[slot] = (ch == Kit.CHANNELS || dynamics == 1 ? v : dynamics == 0 ? .8f : (float) Math.pow(v, 1.8)) * .42f;
+        if (ch < Kit.CHANNELS) level[ch] = Math.max(level[ch], Math.min(1, v * volume[ch]));
+    }
+
+    /** Copie puis fait retomber les niveaux d'affichage ; la dernière case est la sortie générale. */
+    public synchronized void levels(float[] out) {
+        for (int c = 0; c < Kit.CHANNELS; c++) { out[c] = level[c]; level[c] *= .78f; }
+        out[Kit.CHANNELS] = Math.min(1, peak);
+        peak *= .7f;
     }
 
     private boolean audible(int ch) {
@@ -303,10 +325,14 @@ public final class Engine {
                 untilNext -= 1;
             }
             float left = 0, right = 0;
+            int hold = tail == 0 ? Integer.MAX_VALUE : tail == 1 ? rate * 3 / 2 : rate * 2 / 5;
             for (int i = 0; i < VOICES; i++) {
                 if (voice[i] == null) continue;
-                float x = voice[i][voicePos[i]] * voiceGain[i];
                 int ch = voiceCh[i];
+                if (released[i]) voiceEnv[i] -= 125f / rate;
+                else if (voicePos[i] > hold && ch != 7 && ch != 8) voiceEnv[i] -= 8f / rate;
+                if (voiceEnv[i] <= 0) { voice[i] = null; continue; }
+                float x = voice[i][voicePos[i]] * voiceGain[i] * voiceEnv[i];
                 if (ch == Kit.CHANNELS) {
                     x *= clickVolume;
                     left += x;
@@ -318,8 +344,14 @@ public final class Engine {
                 }
                 if (++voicePos[i] >= voice[i].length) voice[i] = null;
             }
-            out[n] = (short) (Math.tanh(left * master) * 32000);
-            out[n + 1] = (short) (Math.tanh(right * master) * 32000);
+            left *= master; right *= master;
+            // Limiteur : baisse le gain avant le plafond au lieu de déformer le son.
+            float top = Math.max(Math.abs(left), Math.abs(right));
+            if (top * limit > .95f) limit = .95f / top;
+            else limit += (1 - limit) * .00015f;
+            peak = Math.max(peak, top * limit);
+            out[n] = (short) (left * limit * 32000);
+            out[n + 1] = (short) (right * limit * 32000);
         }
     }
 }

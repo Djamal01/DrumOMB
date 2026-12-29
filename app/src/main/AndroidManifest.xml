@@ -3,7 +3,7 @@
     <uses-feature android:name="android.software.midi" android:required="false"/>
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
-    <application android:label="Drum OMB" android:theme="@android:style/Theme.Material.NoActionBar" android:largeHeap="true">
+    <application android:label="Drum OMB" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:largeHeap="true">
         <activity android:name=".MainActivity" android:exported="true"
             android:screenOrientation="fullSensor"
             android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|screenLayout|smallestScreenSize">
