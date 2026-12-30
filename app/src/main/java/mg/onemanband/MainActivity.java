@@ -447,7 +447,7 @@ public class MainActivity extends Activity {
                 LinearLayout line = weighted(lower, 1.15f);
                 for (int i = row * 2; i < row * 2 + 2; i++) {
                     int v = i;
-                    pads[Style.MAIN + i] = instant("" + (char) ('A' + i), () -> act(7 + v)).size(34);
+                    pads[Style.MAIN + i] = instant("" + (char) ('A' + i), () -> act(7 + v)).size(29);
                     cell(line, pads[Style.MAIN + i], 1);
                 }
             }
@@ -497,7 +497,7 @@ public class MainActivity extends Activity {
 
         }
 
-        LinearLayout feet = weighted(lower, 1.55f);
+        LinearLayout feet = weighted(lower, stage ? 1.95f : 1.55f);
         feet.setPadding(dp(14), dp(4), dp(14), 0);
         cell(feet, new Ui.Foot(this, "PRÉC.", Ui.PREV, () -> act(2)), 1);
         startFoot = new Ui.Foot(this, "START", Ui.PLAY, () -> {
