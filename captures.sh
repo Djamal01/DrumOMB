@@ -17,6 +17,12 @@ for r in "aaa111|Salegy Mahafaly|120|6/8|Salegy|Festif" "bbb222|Slow rock|72|4/4
   adb shell "run-as mg.onemanband cp /data/local/tmp/m.meta files/styles/$id.meta"
 done
 
+for i in $(seq 100 399); do
+  printf 'name=Rythme %s\nbpm=110\nsig=4/4\ngenre=Test\n' "$i" > /tmp/m.meta
+  adb push /tmp/m.meta /data/local/tmp/m.meta >/dev/null
+  adb shell "run-as mg.onemanband cp /data/local/tmp/s.dat files/styles/t$i.dat; run-as mg.onemanband cp /data/local/tmp/m.meta files/styles/t$i.meta"
+done
+
 for s in live quick library kits mixer grid settings drawer studio stage; do
   adb shell am force-stop mg.onemanband
   adb shell am start -W -n mg.onemanband/.MainActivity --es screen $s --ez play true

@@ -31,6 +31,9 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.AbsListView;
+import android.widget.BaseAdapter;
+import android.widget.ListView;
 import android.widget.Toast;
 
 import java.io.InputStream;
@@ -46,6 +49,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 
 public class MainActivity extends Activity {
     private static final int PICK_STYLES = 1, PICK_SF2 = 2, PICK_WAVS = 3, PICK_MAP = 4, PICK_PACK = 5, SAVE_PACK = 6, ASK_BT = 7;
@@ -80,6 +84,7 @@ public class MainActivity extends Activity {
     private View overlay;
     private FrameLayout body;
     private ScrollView bodyScroll;
+    private ListView bodyList;
     private Ui.Tabs tabs;
     private Ui.Lcd lcd;
     private Ui.Knob tempoKnob;
@@ -378,7 +383,7 @@ public class MainActivity extends Activity {
 
     private void forgetViews() {
         lcd = null; tempoKnob = null; playKey = null; tempoKey = null; startFoot = null; overlay = null; vu = null; deck = null; roll = null; recKey = null; loopKey = null;
-        body = null; bodyScroll = null; tabs = null; lcdSeen = "";
+        body = null; bodyScroll = null; bodyList = null; tabs = null; lcdSeen = "";
         Arrays.fill(pads, null);
         Arrays.fill(fillPads, null);
         Arrays.fill(faders, null);
@@ -667,6 +672,11 @@ public class MainActivity extends Activity {
     private void refreshPage() {
         if (onLive || body == null) return;
         int scrollY = shownPage == page && bodyScroll != null ? bodyScroll.getScrollY() : 0;
+        int first = 0, offset = 0;
+        if (shownPage == page && bodyList != null && bodyList.getChildCount() > 0) {
+            first = bodyList.getFirstVisiblePosition();
+            offset = bodyList.getChildAt(0).getTop();
+        }
         shownPage = page;
         tabs.select(page < 5 ? page : page == ARRANGE ? SONGS : -1);
         // Le studio et l'arrangement prennent toute la hauteur.
@@ -674,11 +684,24 @@ public class MainActivity extends Activity {
         roll = null; recKey = null; loopKey = null; vu = null;
         body.removeAllViews();
         bodyScroll = null;
+        bodyList = null;
         Arrays.fill(faders, null);
         Arrays.fill(plates, null);
         LinearLayout content = column();
         if (page == MIXER) { body.addView(content, new FrameLayout.LayoutParams(-1, -1)); mixerPage(content); }
         else if (page == GRID && createMode == 0) { body.addView(content, new FrameLayout.LayoutParams(-1, -1)); createSwitch(content); studioPage(content); }
+        else if (page == RHYTHMS || page == KITS || page == SONGS || page == SETLISTS || page == MAPPINGS) {
+            body.addView(content, new FrameLayout.LayoutParams(-1, -1));
+            LinearLayout fixedTop = column();
+            content.addView(fixedTop);
+            if (page >= SETLISTS) title(fixedTop);
+            List<Supplier<View>> rows = new ArrayList<>();
+            libraryPage(fixedTop, rows, page == RHYTHMS ? Library.STYLES : page == KITS ? Library.KITS
+                : page == SONGS ? Library.SONGS : page == SETLISTS ? Library.SETS : Library.MAPS);
+            bodyList = recycling(rows);
+            content.addView(bodyList, new LinearLayout.LayoutParams(-1, 0, 1));
+            bodyList.setSelectionFromTop(first, offset);
+        }
         else {
             LinearLayout fixedTop = column(), list = column();
             body.addView(content, new FrameLayout.LayoutParams(-1, -1));
@@ -687,12 +710,7 @@ public class MainActivity extends Activity {
             bodyScroll.addView(list);
             content.addView(bodyScroll, new LinearLayout.LayoutParams(-1, 0, 1));
             if (page >= SETLISTS) title(fixedTop);
-            if (page == RHYTHMS) libraryPage(fixedTop, list, Library.STYLES);
-            else if (page == KITS) libraryPage(fixedTop, list, Library.KITS);
-            else if (page == SONGS) libraryPage(fixedTop, list, Library.SONGS);
-            else if (page == SETLISTS) libraryPage(fixedTop, list, Library.SETS);
-            else if (page == MAPPINGS) libraryPage(fixedTop, list, Library.MAPS);
-            else if (page == GRID) { createSwitch(fixedTop); gridPage(fixedTop, list); }
+            if (page == GRID) { createSwitch(fixedTop); gridPage(fixedTop, list); }
             else if (page == ARRANGE) arrangePage(fixedTop, list);
             else if (page == SETTINGS) settingsPage(list);
             else setPage(fixedTop, list);
@@ -976,7 +994,26 @@ public class MainActivity extends Activity {
 
     private long used(String id) { return prefs.getLong("used_" + id, 0); }
 
-    private void libraryPage(LinearLayout top, LinearLayout list, String dir) {
+    /** Seules les lignes visibles sont construites : la liste reste vive avec des milliers de rythmes. */
+    private ListView recycling(List<Supplier<View>> rows) {
+        ListView v = new ListView(this);
+        v.setDivider(null);
+        v.setSelector(new android.graphics.drawable.ColorDrawable(0));
+        v.setFastScrollEnabled(rows.size() > 40);
+        v.setAdapter(new BaseAdapter() {
+            @Override public int getCount() { return rows.size(); }
+            @Override public Object getItem(int i) { return i; }
+            @Override public long getItemId(int i) { return i; }
+            @Override public View getView(int i, View old, android.view.ViewGroup parent) {
+                View row = rows.get(i).get();
+                row.setLayoutParams(new AbsListView.LayoutParams(-1, dp(62)));
+                return row;
+            }
+        });
+        return v;
+    }
+
+    private void libraryPage(LinearLayout top, List<Supplier<View>> list, String dir) {
         boolean styles = dir.equals(Library.STYLES), kits = dir.equals(Library.KITS), labelled = styles || kits;
         List<Library.Item> items = lib.list(dir, query);
 
@@ -1028,7 +1065,13 @@ public class MainActivity extends Activity {
                     else { stopPreview(); if (styles) { freeMode(); loadStyle(""); } else loadKit(""); refreshPage(); }
                 });
         }
-        if (items.isEmpty() && !labelled) label(list, "Rien ici pour le moment.", 14, Ui.SOFT).setPadding(dp(16), dp(20), 0, 0);
+        if (items.isEmpty() && !labelled) list.add(() -> {
+            TextView t = new TextView(this);
+            t.setText("Rien ici pour le moment.");
+            t.setTextColor(Ui.SOFT);
+            t.setPadding(dp(16), dp(20), 0, 0);
+            return t;
+        });
         for (Library.Item it : items) {
             List<String> detail = new ArrayList<>();
             if (styles && !it.meta.getProperty("sig", "").isEmpty()) detail.add(it.meta.getProperty("sig"));
@@ -1056,9 +1099,9 @@ public class MainActivity extends Activity {
             zone -> { loadMap(""); refreshPage(); });
     }
 
-    private void item(LinearLayout list, String title, String detail, String side, boolean listen, boolean star, boolean favorite,
+    private void item(List<Supplier<View>> list, String title, String detail, String side, boolean listen, boolean star, boolean favorite,
                       boolean current, boolean playing, Ui.Item.Listener l) {
-        list.addView(new Ui.Item(this, title, detail, side, listen, star, favorite, current, playing, l), new LinearLayout.LayoutParams(-1, dp(62)));
+        list.add(() -> new Ui.Item(this, title, detail, side, listen, star, favorite, current, playing, l));
     }
 
     private View tool(int icon, Runnable action) {
