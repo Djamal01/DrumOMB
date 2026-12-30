@@ -57,6 +57,24 @@ public final class Pattern {
         for (int t = from; t < to; t++) if (at(t) != null) hits.get(t).removeIf(h -> h[2] == note);
     }
 
+    /** Copie sur un autre nombre de mesures : répète le motif s'il faut l'allonger. */
+    public Pattern resized(int bars) {
+        Pattern p = new Pattern(barTicks, bars);
+        for (int t = 0; t < p.length; t++) if (at(t % length) != null) for (int[] h : at(t % length)) p.add(t, h[0], h[1], h[2]);
+        return p;
+    }
+
+    /** Recale chaque frappe sur la grille (en ticks). */
+    public Pattern quantized(int grid) {
+        Pattern p = new Pattern(barTicks, length / barTicks);
+        int step = Math.max(1, grid);
+        for (int t = 0; t < length; t++) if (at(t) != null) {
+            int q = Math.round((float) t / step) * step % length;
+            for (int[] h : at(t)) p.add(q, h[0], h[1], h[2]);
+        }
+        return p;
+    }
+
     /** Toutes les notes utilisées dans le motif, triées. */
     public java.util.TreeSet<Integer> notes() {
         java.util.TreeSet<Integer> set = new java.util.TreeSet<>();

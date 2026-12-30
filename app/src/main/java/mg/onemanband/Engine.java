@@ -31,6 +31,7 @@ public final class Engine {
     public final float[] volume = new float[Kit.CHANNELS], pan = new float[Kit.CHANNELS];
 
     private Song song;
+    private final java.util.HashSet<Integer> skip = new java.util.HashSet<>();
     private int step, barsDone;
     private boolean held;
 
@@ -78,13 +79,51 @@ public final class Engine {
 
     public synchronized Pattern pattern(int i) { return style.sections[i]; }
 
+    public synchronized void setPattern(int i, Pattern p) { style.sections[i] = p; skip.clear(); }
+
+    /** Frappe jouée tout de suite (pad du studio). */
+    public synchronized void audition(int note, int velocity) { trigger(Kit.channelFor(note), velocity, note); }
+
+    private double perTick() { return rate * 60.0 / (Math.max(30, Math.min(300, bpm)) * (double) Pattern.PPQ); }
+
+    /**
+     * Enregistre dans la section en boucle une frappe jouée maintenant.
+     * latency = retard (secondes) entre le calcul du son et l'oreille. Renvoie le tick, ou -1 si ignorée.
+     */
+    public synchronized int record(int note, int velocity, int grid, double latency) {
+        Pattern p = style.sections[section];
+        int ch = Kit.channelFor(note);
+        if (!playing || p == null || ch < 0) return -1;
+        double late = latency * rate / perTick();
+        double heard = (countTick >= 0 ? countTick - p.barTicks * countBars : pos) - untilNext / perTick() - late;
+        // Pendant le décompte, seule une frappe juste avant le premier temps compte.
+        if (countTick >= 0 && heard < -Math.max(Pattern.STEP, grid) / 2.0) return -1;
+        if (heard < 0 && (countTick >= 0 || bars == 0)) heard = 0;
+        int step = Math.max(1, grid);
+        int q = Math.floorMod((int) Math.round(heard / step) * step, p.length);
+        p.add(q, ch, velocity, note);
+        // Recalée juste devant la tête de lecture : ne pas la rejouer aussitôt.
+        int ahead = countTick >= 0 ? q : Math.floorMod(q - pos, p.length);
+        if (ahead <= step + late + 1) skip.add(q * 128 + note);
+        return q;
+    }
+
+    /** Position de lecture entre 0 et 1, -1 à l'arrêt ou pendant le décompte. */
+    public synchronized float progress() {
+        Pattern p = style.sections[section];
+        return !playing || p == null || countTick >= 0 ? -1 : Math.floorMod(pos - 1, p.length) / (float) p.length;
+    }
+
     /** Bascule une case ; crée la section si elle manque. */
     public synchronized void toggle(int sec, int tick, int ch) {
         if (style.sections[sec] == null) style.sections[sec] = new Pattern(Pattern.PPQ * 4, 1);
         style.sections[sec].toggle(tick, ch);
     }
 
-    private boolean usable(int i) { return style.sections[i] != null && !style.sections[i].isEmpty(); }
+    /** Studio : une boucle vide peut tourner. */
+    public boolean allowEmpty;
+
+    private boolean usable(int i) { return style.sections[i] != null && (allowEmpty || !style.sections[i].isEmpty()); }
 
     public synchronized boolean start(boolean withIntro) {
         if (song != null) {
@@ -101,6 +140,7 @@ public final class Engine {
         countBars = countInBars;
         countTick = countBars > 0 ? 0 : -1;
         bars = 0;
+        skip.clear();
         playing = true;
         return true;
     }
@@ -320,13 +360,13 @@ public final class Engine {
             if (pos >= p.length) pos = 0;
         }
         if (click && pos % Pattern.PPQ == 0) trigger(Kit.CHANNELS, pos % p.barTicks == 0 ? 110 : 70, 0);
-        if (p.at(pos) != null) for (int[] h : p.at(pos)) if (audible(h[0])) trigger(h[0], h[1], h[2]);
+        if (p.at(pos) != null) for (int[] h : p.at(pos)) if (audible(h[0]) && !skip.remove(pos * 128 + h[2])) trigger(h[0], h[1], h[2]);
         pos++;
     }
 
     /** out = stéréo entrelacée. */
     public synchronized void render(short[] out) {
-        double perTick = rate * 60.0 / (Math.max(30, Math.min(300, bpm)) * (double) Pattern.PPQ);
+        double perTick = perTick();
         for (int n = 0; n + 1 < out.length; n += 2) {
             if (playing) {
                 while (playing && untilNext <= 0) { tick(); untilNext += perTick; }

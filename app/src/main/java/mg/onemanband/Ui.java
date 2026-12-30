@@ -22,8 +22,8 @@ import java.util.List;
 
 /** Matériel de RAONA : émail bleu ciel, aluminium, vis, touches, potentiomètres, footswitches. */
 public final class Ui {
-    public static final int INK = 0xFF0B2A45, SOFT = 0xFF56748F, SKY = 0xFF0FA3F5, DEEP = 0xFF0867BE, WHITE = 0xFFFFFFFF,
-        FLASH = 0xFFFFC928, GREEN = 0xFF14C486, RED = 0xFFF2455A, CYAN = 0xFF86E6FF, LINE = 0xFFB4CCE0, ALU = 0xFFE7EEF4;
+    public static final int INK = 0xFF2C2822, SOFT = 0xFF746B5A, SKY = 0xFF4F7D86, DEEP = 0xFF2E5660, WHITE = 0xFFFBF6E9,
+        FLASH = 0xFFD6A23E, GREEN = 0xFF77914A, RED = 0xFFB1503A, CYAN = 0xFFE9B85A, LINE = 0xFFC6B898, ALU = 0xFFEBE2CC;
 
     public static final int NONE = 0, PLAY = 1, STOP = 2, PREV = 3, NEXT = 4, MENU = 5, LOCK = 6, MORE = 7, STAR = 8, BOLT = 9,
         UNLOCK = 10, SEARCH = 11, PLUS = 12, DRUM = 13, CYMBAL = 14, SONG = 15, FADERS = 16, GRID = 17, IMPORT = 18, BACK = 19,
@@ -82,10 +82,10 @@ public final class Ui {
         p.setShader(null);
         p.setColor(0x55001B33);
         c.drawCircle(cx, cy + r * .25f, r * 1.12f, p);
-        p.setShader(new RadialGradient(cx - r * .35f, cy - r * .4f, r * 1.6f, new int[]{0xFFFFFFFF, 0xFFB9C4CE, 0xFF65737F}, null, Shader.TileMode.CLAMP));
+        p.setShader(new RadialGradient(cx - r * .35f, cy - r * .4f, r * 1.6f, new int[]{0xFFF6E3AE, 0xFFC29F54, 0xFF75592A}, null, Shader.TileMode.CLAMP));
         c.drawCircle(cx, cy, r, p);
         p.setShader(null);
-        p.setColor(0xFF45525E);
+        p.setColor(0xFF5C4A25);
         p.setStrokeWidth(r * .24f);
         p.setStrokeCap(Paint.Cap.ROUND);
         float dx = (float) Math.cos(angle) * r * .62f, dy = (float) Math.sin(angle) * r * .62f;
@@ -196,9 +196,9 @@ public final class Ui {
             p.setShader(null);
             c.save();
             c.translate(b.left, b.top);
-            p.setColor(enamel ? 0xFF0A4F8C : 0xFF9DB1C3);
+            p.setColor(enamel ? 0xFF2E5159 : 0xFFB0A281);
             c.drawRoundRect(new RectF(0, 0, w, h), r, r, p);
-            p.setShader(new LinearGradient(0, 0, w * .4f, h, enamel ? new int[]{0xFF52C8FF, 0xFF13A0F0, 0xFF0B7DD1} : new int[]{0xFFF8FAFC, 0xFFE3EBF2, 0xFFD3DFE9}, null, Shader.TileMode.CLAMP));
+            p.setShader(new LinearGradient(0, 0, w * .4f, h, enamel ? new int[]{0xFF86A9A8, 0xFF5B8890, 0xFF44707A} : new int[]{0xFFF7F2E4, 0xFFEBE3CE, 0xFFDCD0B3}, null, Shader.TileMode.CLAMP));
             RectF face = new RectF(d * 2, d * 2, w - d * 2, h - d * 3);
             c.drawRoundRect(face, r - d * 2, r - d * 2, p);
             p.setShader(null);
@@ -211,6 +211,13 @@ public final class Ui {
             if (enamel) {
                 p.setColor(0x24FFFFFF);
                 c.drawPath(bolt(w * .84f, h * .56f, h * .26f), p);
+            }
+            // Usure : éclats et poussière, toujours aux mêmes endroits.
+            java.util.Random wear = new java.util.Random(7);
+            for (int i = 0; i < 260; i++) {
+                float x = wear.nextFloat() * w, y = wear.nextFloat() * h, edge = Math.min(Math.min(x, w - x), Math.min(y, h - y));
+                p.setColor(edge < 14 * d ? 0x403A2A10 : enamel ? 0x1CF5E9C8 : 0x123A2A10);
+                c.drawCircle(x, y, (wear.nextFloat() * (edge < 14 * d ? 1.8f : .9f) + .3f) * d, p);
             }
             if (screws) {
                 float s = 6 * d, m = 14 * d;
@@ -259,7 +266,7 @@ public final class Ui {
 
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), m = dp(this, 3), r = dp(this, 7), depth = dp(this, isPressed() ? 1 : 4);
-            int face = available ? color : 0xFFC9D4DD, fg = available ? ink : 0xFF8A9CAC;
+            int face = available ? color : 0xFFD2C9B5, fg = available ? ink : 0xFF9B917B;
             p.setStyle(Paint.Style.FILL);
             p.setShader(null);
             // logement
@@ -277,7 +284,7 @@ public final class Ui {
             if (lamp) {
                 p.setColor(0x55001B33);
                 c.drawCircle(w / 2, body.top + dp(this, 9), dp(this, 4), p);
-                p.setColor(available ? led : 0xFF98A8B6);
+                p.setColor(available ? led : 0xFFA89E88);
                 c.drawCircle(w / 2, body.top + dp(this, 9), dp(this, 3), p);
             }
             float cy = body.centerY() + (lamp ? dp(this, 4) : 0), sz = dp(this, size), room = body.width() - dp(this, 8);
@@ -330,11 +337,11 @@ public final class Ui {
                 if (i == 0) nut.moveTo(x, y); else nut.lineTo(x, y);
             }
             nut.close();
-            p.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r, new int[]{0xFFFFFFFF, 0xFF8E9CA8, 0xFFDCE4EA, 0xFF707F8C}, null, Shader.TileMode.CLAMP));
+            p.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r, new int[]{0xFFFFFFFF, 0xFFA0967F, 0xFFE4DBC5, 0xFF7D7361}, null, Shader.TileMode.CLAMP));
             c.drawPath(nut, p);
             if (lamp != 0) { p.setShader(null); p.setColor(lamp); c.drawCircle(cx, cy, r * .76f, p); }
             float k = r * (isPressed() ? .6f : .66f);
-            p.setShader(new SweepGradient(cx, cy, new int[]{0xFFF4F7F9, 0xFF97A5B1, 0xFFFFFFFF, 0xFF8897A4, 0xFFF4F7F9}, null));
+            p.setShader(new SweepGradient(cx, cy, new int[]{0xFFF3EDDE, 0xFFA89E88, 0xFFFFFFFF, 0xFF9C927C, 0xFFF3EDDE}, null));
             c.drawCircle(cx, cy, k, p);
             p.setShader(new RadialGradient(cx - k * .3f, cy - k * .35f, k, new int[]{0x99FFFFFF, 0x00FFFFFF}, null, Shader.TileMode.CLAMP));
             c.drawCircle(cx, cy, k * .72f, p);
@@ -378,22 +385,24 @@ public final class Ui {
             p.setStyle(Paint.Style.FILL);
             p.setColor(0x55001B33);
             c.drawCircle(cx, cy + r * .1f, r * .74f, p);
-            p.setColor(0xFF33424F);
+            p.setColor(0xFF26211B);
             c.drawCircle(cx, cy, r * .74f, p);
             p.setStrokeWidth(Math.max(1, r * .045f));
-            p.setColor(0xFF647585);
+            p.setColor(0xFF4A4238);
             for (int i = 0; i < 28; i++) {
                 double a = i * Math.PI / 14;
                 c.drawLine(cx + (float) Math.cos(a) * r * .62f, cy + (float) Math.sin(a) * r * .62f, cx + (float) Math.cos(a) * r * .73f, cy + (float) Math.sin(a) * r * .73f, p);
             }
-            p.setShader(new SweepGradient(cx, cy, new int[]{0xFFF4F7F9, 0xFF9AA8B4, 0xFFFFFFFF, 0xFF8B9AA7, 0xFFF4F7F9}, null));
-            c.drawCircle(cx, cy, r * .56f, p);
+            p.setShader(new RadialGradient(cx - r * .25f, cy - r * .3f, r, 0xFF4A4238, 0xFF17130E, Shader.TileMode.CLAMP));
+            c.drawCircle(cx, cy, r * .6f, p);
+            p.setShader(new RadialGradient(cx - r * .1f, cy - r * .12f, r * .4f, 0xFFF6E3AE, 0xFF8C7134, Shader.TileMode.CLAMP));
+            c.drawCircle(cx, cy, r * .24f, p);
             p.setShader(null);
             double a = Math.toRadians(135 + 270.0 * (value - min) / Math.max(1, max - min));
-            p.setColor(RED);
+            p.setColor(0xFFFBF6E9);
             p.setStrokeWidth(r * .11f);
             p.setStrokeCap(Paint.Cap.ROUND);
-            c.drawLine(cx + (float) Math.cos(a) * r * .18f, cy + (float) Math.sin(a) * r * .18f, cx + (float) Math.cos(a) * r * .68f, cy + (float) Math.sin(a) * r * .68f, p);
+            c.drawLine(cx + (float) Math.cos(a) * r * .3f, cy + (float) Math.sin(a) * r * .3f, cx + (float) Math.cos(a) * r * .66f, cy + (float) Math.sin(a) * r * .66f, p);
             text(c, p, name, cx, h - label / 2, dp(this, 11), w, ink, Paint.Align.CENTER);
         }
 
@@ -429,18 +438,18 @@ public final class Ui {
             p.setStyle(Paint.Style.FILL);
             for (int i = 0; i < segments; i++) {
                 float y = pad + span - (i + 1) * span / segments;
-                p.setColor(i >= lit ? 0xFF29465F : i > 13 ? RED : i > 10 ? FLASH : GREEN);
+                p.setColor(i >= lit ? 0xFF5A4E39 : i > 13 ? RED : i > 10 ? FLASH : GREEN);
                 c.drawRect(w * .7f, y + 2, w * .84f, y + span / segments - 1, p);
             }
-            p.setColor(0xFF7F95A8);
+            p.setColor(0xFF8F846D);
             for (int i = 0; i <= 6; i++) c.drawRect(w * .16f, pad + span * i / 6, x - dp(this, 7), pad + span * i / 6 + 2, p);
-            p.setColor(0xFF1B3247);
+            p.setColor(0xFF332B1E);
             c.drawRoundRect(new RectF(x - dp(this, 3), pad, x + dp(this, 3), pad + span), 4, 4, p);
             float y = pad + span * (1 - value / max);
             RectF cap = new RectF(x - dp(this, 14), y - dp(this, 12), x + dp(this, 14), y + dp(this, 12));
             p.setColor(0x55001B33);
             c.drawRoundRect(new RectF(cap.left, cap.top + 6, cap.right, cap.bottom + 6), 6, 6, p);
-            p.setShader(new LinearGradient(0, cap.top, 0, cap.bottom, new int[]{0xFFFFFFFF, 0xFF9FB0BF, 0xFFF2F6F9, 0xFF8395A5}, null, Shader.TileMode.CLAMP));
+            p.setShader(new LinearGradient(0, cap.top, 0, cap.bottom, new int[]{0xFFFFFFFF, 0xFFB4AA92, 0xFFF4EEDF, 0xFF9A8F78}, null, Shader.TileMode.CLAMP));
             c.drawRoundRect(cap, 6, 6, p);
             p.setShader(null);
             p.setColor(RED);
@@ -474,51 +483,66 @@ public final class Ui {
 
         public Lcd(Context c) { super(c); }
 
+        private static final int DARK = 0xFF2B1A05, BROWN = 0xFF5E3B0C, BRICK = 0xFF8E2A14, OLIVE = 0xFF2F4512, GHOST = 0x1C2B1A05;
+        // Segments a b c d e f g
+        private static final int[] DIGITS = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+
+        private void digit(Canvas c, int mask, float x, float y, float w, float h, int color) {
+            float t = w * .2f, m = h / 2;
+            float[][] seg = {{t / 2, 0, w - t / 2, t}, {w - t, t / 2, w, m - 1}, {w - t, m + 1, w, h - t / 2}, {t / 2, h - t, w - t / 2, h},
+                {0, m + 1, t, h - t / 2}, {0, t / 2, t, m - 1}, {t / 2, m - t / 2, w - t / 2, m + t / 2}};
+            for (int i = 0; i < 7; i++) {
+                p.setColor((mask >> i & 1) == 1 ? color : GHOST);
+                c.drawRoundRect(new RectF(x + seg[i][0], y + seg[i][1], x + seg[i][2], y + seg[i][3]), t / 3, t / 3, p);
+            }
+        }
+
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), x = dp(this, 14), span = w - 2 * x;
             p.setStyle(Paint.Style.FILL);
             p.setShader(null);
-            p.setColor(0xFFC3CFD9);
+            p.setColor(0xFFC9BB98);
             c.drawRoundRect(new RectF(0, 0, w, h), dp(this, 12), dp(this, 12), p);
-            p.setColor(0xFF10202E);
+            p.setColor(0xFF241C10);
             c.drawRoundRect(new RectF(dp(this, 4), dp(this, 4), w - dp(this, 4), h - dp(this, 4)), dp(this, 9), dp(this, 9), p);
-            p.setShader(new LinearGradient(0, 0, 0, h, 0xFF0A3458, 0xFF061D33, Shader.TileMode.CLAMP));
+            p.setShader(new RadialGradient(w / 2, h * .4f, Math.max(w, h) * .75f, 0xFFF0C46C, 0xFFC8862C, Shader.TileMode.CLAMP));
             c.drawRoundRect(new RectF(dp(this, 7), dp(this, 7), w - dp(this, 7), h - dp(this, 7)), dp(this, 7), dp(this, 7), p);
             p.setShader(null);
-            // Ligne 1 : rythme et signature
-            text(c, p, info.name, x, h * .11f, h * .085f, span * .74f, WHITE, Paint.Align.LEFT);
-            text(c, p, info.signature, w - x, h * .11f, h * .085f, span * .22f, FLASH, Paint.Align.RIGHT);
-            p.setColor(0x33FFFFFF);
+            text(c, p, info.name, x, h * .11f, h * .085f, span * .74f, DARK, Paint.Align.LEFT);
+            text(c, p, info.signature, w - x, h * .11f, h * .085f, span * .22f, BRICK, Paint.Align.RIGHT);
+            p.setColor(0x552B1A05);
             c.drawRect(x, h * .175f, w - x, h * .175f + 2, p);
-            // Tempo
-            text(c, p, "" + info.bpm, x, h * .34f, h * .27f, span * .34f, info.beat == 0 ? FLASH : WHITE, Paint.Align.LEFT);
-            text(c, p, info.bpm == info.origin ? "BPM  origine" : "BPM  (orig. " + info.origin + ")", x, h * .495f, h * .058f, span * .36f, CYAN, Paint.Align.LEFT);
-            float right = x + span * .4f, room = span * .6f;
-            text(c, p, info.state, right, h * .27f, h * .12f, room, GREEN, Paint.Align.LEFT);
-            text(c, p, info.next, right, h * .39f, h * .08f, room, FLASH, Paint.Align.LEFT);
-            text(c, p, info.bar, right, h * .495f, h * .065f, room, WHITE, Paint.Align.LEFT);
-            // Kit et détails
-            icon(c, p, DRUM, x + h * .035f, h * .595f, h * .065f, CYAN);
-            text(c, p, info.kit, x + h * .095f, h * .595f, h * .062f, span * .5f, CYAN, Paint.Align.LEFT);
-            text(c, p, info.extra, w - x, h * .595f, h * .058f, span * .4f, CYAN, Paint.Align.RIGHT);
-            // Sections présentes dans le style
+            // Tempo sur trois chiffres
+            float dh = h * .24f, dw = Math.min(dh * .52f, span * .1f);
+            int bpm = info.bpm;
+            for (int i = 0; i < 3; i++) {
+                int unit = i == 0 ? 100 : i == 1 ? 10 : 1;
+                digit(c, bpm >= unit ? DIGITS[bpm / unit % 10] : 0, x + i * dw * 1.3f, h * .215f, dw, dh, info.beat == 0 ? BRICK : DARK);
+            }
+            text(c, p, info.bpm == info.origin ? "BPM  origine" : "BPM  (orig. " + info.origin + ")", x, h * .505f, h * .058f, span * .38f, BROWN, Paint.Align.LEFT);
+            float right = x + span * .43f, room = span * .57f;
+            text(c, p, info.state, right, h * .27f, h * .12f, room, OLIVE, Paint.Align.LEFT);
+            text(c, p, info.next, right, h * .39f, h * .08f, room, BRICK, Paint.Align.LEFT);
+            text(c, p, info.bar, right, h * .505f, h * .065f, room, DARK, Paint.Align.LEFT);
+            icon(c, p, DRUM, x + h * .035f, h * .595f, h * .065f, BROWN);
+            text(c, p, info.kit, x + h * .095f, h * .595f, h * .062f, span * .5f, BROWN, Paint.Align.LEFT);
+            text(c, p, info.extra, w - x, h * .595f, h * .058f, span * .4f, BROWN, Paint.Align.RIGHT);
             float cell = span / Style.COUNT;
             for (int i = 0; i < Style.COUNT; i++) {
                 RectF r = new RectF(x + i * cell + 2, h * .655f, x + (i + 1) * cell - 2, h * .735f);
-                p.setColor(i == info.current ? GREEN : info.has[i] ? 0x3AFFFFFF : 0x0FFFFFFF);
+                p.setColor(i == info.current ? DARK : info.has[i] ? 0x382B1A05 : 0x102B1A05);
                 c.drawRoundRect(r, 3, 3, p);
-                text(c, p, MAP[i], r.centerX(), r.centerY(), h * .048f, cell - 4, info.has[i] ? WHITE : 0x55FFFFFF, Paint.Align.CENTER);
+                text(c, p, MAP[i], r.centerX(), r.centerY(), h * .048f, cell - 4, i == info.current ? 0xFFF0C46C : info.has[i] ? DARK : 0x552B1A05, Paint.Align.CENTER);
             }
-            // Spectre par instrument
             float step = span / Kit.CHANNELS, seg = h * .022f;
             for (int i = 0; i < Kit.CHANNELS; i++) for (int s = 0; s < 6; s++) {
-                p.setColor(info.levels[i] * 6 > s + .3f ? (s > 4 ? FLASH : CYAN) : 0x1CFFFFFF);
+                p.setColor(info.levels[i] * 6 > s + .3f ? (s > 4 ? BRICK : DARK) : GHOST);
                 float top = h * .885f - (s + 1) * seg;
                 c.drawRect(x + i * step + 2, top + 2, x + (i + 1) * step - 2, top + seg, p);
             }
             float beat = span / Math.max(1, info.beats);
             for (int i = 0; i < info.beats; i++) {
-                p.setColor(i == info.beat ? (i == 0 ? FLASH : WHITE) : 0x2AFFFFFF);
+                p.setColor(i == info.beat ? (i == 0 ? BRICK : DARK) : 0x2A2B1A05);
                 c.drawRect(x + i * beat + 3, h * .91f, x + (i + 1) * beat - 3, h * .945f, p);
             }
         }
@@ -547,7 +571,7 @@ public final class Ui {
             float w = getWidth(), h = getHeight(), cell = w / names.length, r = dp(this, 9);
             p.setStyle(Paint.Style.FILL);
             p.setShader(null);
-            p.setColor(0xFFC5D7E6);
+            p.setColor(0xFFD8CCAE);
             c.drawRect(0, 0, w, h, p);
             p.setColor(SKY);
             c.drawRect(0, h - dp(this, 3), w, h, p);
@@ -560,7 +584,7 @@ public final class Ui {
                     p.setColor(WHITE);
                     c.drawRoundRect(new RectF(x + 2, dp(this, 5), x + cell - 2, h + r), r, r, p);
                 } else if (i > 0 && i - 1 != selected) {
-                    p.setColor(0xFF9DB6CB);
+                    p.setColor(0xFFBBAC8A);
                     c.drawRect(x, h * .25f, x + 2, h * .75f, p);
                 }
                 boolean caption = h > dp(this, 40);
@@ -601,13 +625,13 @@ public final class Ui {
             float w = getWidth(), h = getHeight(), z = dp(this, 40), x = dp(this, listen ? 56 : 14);
             p.setStyle(Paint.Style.FILL);
             p.setShader(null);
-            p.setColor(isPressed() ? 0xFFD6EEFF : current ? 0xFFE3F4FF : WHITE);
+            p.setColor(isPressed() ? 0xFFEADFC0 : current ? 0xFFEFE4C6 : WHITE);
             c.drawRect(0, 0, w, h, p);
             if (current) { p.setColor(SKY); c.drawRect(0, 0, dp(this, 4), h, p); }
-            p.setColor(0xFFD5E2ED);
+            p.setColor(0xFFDCD1B6);
             c.drawRect(x, h - 2, w, h, p);
             if (listen) {
-                p.setColor(playing ? GREEN : 0xFFE7EEF4);
+                p.setColor(playing ? GREEN : 0xFFEBE2CC);
                 c.drawCircle(dp(this, 30), h / 2, dp(this, 17), p);
                 icon(c, p, playing ? STOP : PLAY, dp(this, 30), h / 2, dp(this, 14), playing ? WHITE : DEEP);
             }
@@ -615,7 +639,7 @@ public final class Ui {
             text(c, p, title, x, h * .36f, dp(this, 16), room, INK, Paint.Align.LEFT);
             text(c, p, detail, x, h * .69f, dp(this, 12), room, SOFT, Paint.Align.LEFT);
             if (!side.isEmpty()) text(c, p, side, right, h / 2, dp(this, 20), sideWidth, DEEP, Paint.Align.RIGHT);
-            if (star) icon(c, p, STAR, w - z * 1.5f, h / 2, dp(this, 17), favorite ? FLASH : 0xFFC3D2DF);
+            if (star) icon(c, p, STAR, w - z * 1.5f, h / 2, dp(this, 17), favorite ? FLASH : 0xFFCFC3A6);
             icon(c, p, MORE, w - z / 2, h / 2, dp(this, 17), SOFT);
         }
     }
@@ -638,13 +662,13 @@ public final class Ui {
             text(c, p, name, dp(this, 4), h / 2, dp(this, 15), w - dp(this, 70), INK, Paint.Align.LEFT);
             p.setShader(null);
             p.setStyle(Paint.Style.FILL);
-            p.setColor(on ? SKY : 0xFFB8C7D4);
+            p.setColor(on ? SKY : 0xFFC3B799);
             c.drawRoundRect(new RectF(w - dp(this, 58), h / 2 - r, w - dp(this, 8), h / 2 + r), r, r, p);
             float x = on ? w - dp(this, 20) : w - dp(this, 46);
-            p.setShader(new RadialGradient(x - r / 3, h / 2 - r / 3, r * 1.6f, 0xFFFFFFFF, 0xFF98A9B8, Shader.TileMode.CLAMP));
+            p.setShader(new RadialGradient(x - r / 3, h / 2 - r / 3, r * 1.6f, 0xFFFFFFFF, 0xFFA89E88, Shader.TileMode.CLAMP));
             c.drawCircle(x, h / 2, r + dp(this, 2), p);
             p.setShader(null);
-            p.setColor(0xFFD5E2ED);
+            p.setColor(0xFFDCD1B6);
             c.drawRect(0, h - 2, w, h, p);
         }
     }
@@ -690,6 +714,270 @@ public final class Ui {
         }
     }
 
+    /** Vu-mètre à aiguille. */
+    public static final class Vu extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float level;
+
+        public Vu(Context c) { super(c); }
+
+        public void level(float v) {
+            // L'aiguille monte vite et retombe doucement.
+            float n = v > level ? v : level * .88f + v * .12f;
+            if (Math.abs(n - level) > .005f) { level = n; invalidate(); }
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), cx = w / 2, cy = h * .84f, r = Math.min(w * .5f, h * .66f);
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(null);
+            p.setColor(0xFF2C2822);
+            c.drawRoundRect(new RectF(0, 0, w, h), dp(this, 6), dp(this, 6), p);
+            p.setShader(new LinearGradient(0, 0, 0, h, 0xFFFAEFCB, 0xFFE4C987, Shader.TileMode.CLAMP));
+            c.drawRoundRect(new RectF(dp(this, 3), dp(this, 3), w - dp(this, 3), h - dp(this, 3)), dp(this, 4), dp(this, 4), p);
+            p.setShader(null);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(this, 1));
+            for (int i = 0; i <= 8; i++) {
+                double a = Math.toRadians(220 + i * 12.5);
+                p.setColor(i > 5 ? 0xFFB1503A : 0xFF2C2822);
+                c.drawLine(cx + (float) Math.cos(a) * r * .84f, cy + (float) Math.sin(a) * r * .84f, cx + (float) Math.cos(a) * r, cy + (float) Math.sin(a) * r, p);
+            }
+            double a = Math.toRadians(220 + 100 * Math.min(1, level));
+            p.setStrokeWidth(dp(this, 1.5f));
+            p.setColor(0xFF1A1206);
+            c.drawLine(cx, cy, cx + (float) Math.cos(a) * r * .95f, cy + (float) Math.sin(a) * r * .95f, p);
+            p.setStyle(Paint.Style.FILL);
+            c.drawCircle(cx, cy, dp(this, 4), p);
+            text(c, p, "VU", cx, h * .66f, dp(this, 10), w, 0xFF5E3B0C, Paint.Align.CENTER);
+        }
+    }
+
+    /** Étiquette en ruban adhésif, avec un voyant qui s'allume à chaque frappe. */
+    public static final class Tape extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final String name;
+        private final int color;
+        private boolean lit;
+
+        public Tape(Context c, String name, int color) { super(c); this.name = name; this.color = color; setClickable(true); }
+
+        public void lit(boolean on) { if (on != lit) { lit = on; invalidate(); } }
+
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), top = h * .16f, bottom = h * .88f, t = dp(this, 3);
+            Path tape = new Path();
+            tape.moveTo(t, top);
+            tape.lineTo(w - t, top - t / 2);
+            for (int i = 1; i <= 6; i++) tape.lineTo(w - t + (i % 2 == 0 ? 0 : t), top + (bottom - top) * i / 6);
+            tape.lineTo(t, bottom + t / 2);
+            for (int i = 5; i >= 0; i--) tape.lineTo(t - (i % 2 == 0 ? 0 : t), top + (bottom - top) * i / 6);
+            tape.close();
+            p.setShader(null);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFFEFDFAE);
+            c.drawPath(tape, p);
+            p.setColor(color);
+            c.drawRect(t * 2, bottom - dp(this, 7), w - t * 2, bottom - dp(this, 3), p);
+            text(c, p, name, w / 2, h * .46f, dp(this, 13), w - dp(this, 10), 0xFF2C2822, Paint.Align.CENTER);
+            p.setColor(lit ? 0xFFE2543A : 0x40524632);
+            c.drawCircle(w - dp(this, 9), dp(this, 5), dp(this, 3.5f), p);
+        }
+    }
+
+    /** Pad du studio : frapper en haut pour fort, en bas pour doux. */
+    public static final class Pad extends View {
+        public interface Listener { void onHit(int velocity); }
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final String name;
+        private final int color;
+        private boolean erase;
+
+        public Pad(Context c, String name, int color, Listener l) {
+            super(c);
+            this.name = name; this.color = color;
+            setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    float y = Math.max(0, Math.min(1, e.getY() / Math.max(1, getHeight())));
+                    setPressed(true);
+                    invalidate();
+                    l.onHit(Math.round(127 - y * 70));
+                } else if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                    setPressed(false);
+                    invalidate();
+                }
+                return true;
+            });
+        }
+
+        public void erase(boolean e) { erase = e; invalidate(); }
+
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), m = dp(this, 3), r = dp(this, 9);
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(null);
+            p.setColor(0xFF4A4238);
+            c.drawRoundRect(new RectF(m, m, w - m, h - m), r, r, p);
+            RectF face = new RectF(m * 2, m * 2, w - m * 2, h - m * 2);
+            p.setShader(new LinearGradient(0, face.top, 0, face.bottom, isPressed() ? 0xFFE9B85A : 0xFFF5EFE1, isPressed() ? 0xFFC8862C : 0xFFD8CCAE, Shader.TileMode.CLAMP));
+            c.drawRoundRect(face, r - m, r - m, p);
+            p.setShader(null);
+            p.setColor(erase ? 0xFFB1503A : color);
+            c.drawRect(face.left + dp(this, 10), face.bottom - dp(this, 9), face.right - dp(this, 10), face.bottom - dp(this, 4), p);
+            text(c, p, name, w / 2, h / 2 - dp(this, 3), dp(this, 15), w - dp(this, 16), 0xFF2C2822, Paint.Align.CENTER);
+        }
+    }
+
+    /** La boucle vue d'en haut : une ligne par instrument joué, avec la tête de lecture. */
+    public static final class Roll extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private Pattern pattern;
+        private float head = -1;
+        private String message = "";
+
+        public Roll(Context c) { super(c); }
+
+        public void show(Pattern now, float position, String text) {
+            if (now != pattern || position != head || !text.equals(message)) { pattern = now; head = position; message = text; invalidate(); }
+        }
+
+        public void changed() { invalidate(); }
+
+        @Override protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight(), m = dp(this, 6);
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(null);
+            p.setColor(0xFF241C10);
+            c.drawRoundRect(new RectF(0, 0, w, h), dp(this, 8), dp(this, 8), p);
+            p.setColor(0xFFE6B25A);
+            c.drawRoundRect(new RectF(3, 3, w - 3, h - 3), dp(this, 6), dp(this, 6), p);
+            if (pattern == null) return;
+            float span = w - 2 * m;
+            for (int t = 0; t <= pattern.length; t += Pattern.PPQ) {
+                p.setColor(t % pattern.barTicks == 0 ? 0x772B1A05 : 0x262B1A05);
+                float x = m + span * t / pattern.length;
+                c.drawRect(x, m, x + (t % pattern.barTicks == 0 ? 3 : 1), h - m, p);
+            }
+            java.util.List<Integer> rows = new java.util.ArrayList<>(pattern.notes());
+            float row = (h - 2 * m) / Math.max(4, rows.size());
+            p.setColor(0xFF2B1A05);
+            for (int t = 0; t < pattern.length; t++) if (pattern.at(t) != null) for (int[] hit : pattern.at(t)) {
+                int line = rows.indexOf(hit[2]);
+                float x = m + span * t / pattern.length, y = h - m - (line + 1) * row, tall = row * (.35f + .5f * hit[1] / 127f);
+                c.drawRect(x + 1, y + row - tall, x + Math.max(4, span / pattern.length * 14), y + row - 1, p);
+            }
+            if (head >= 0) { p.setColor(0xFF8E2A14); c.drawRect(m + span * head, 4, m + span * head + dp(this, 2), h - 4, p); }
+            if (!message.isEmpty()) text(c, p, message, w / 2, h / 2, dp(this, 16), w - 2 * m, 0xFF2B1A05, Paint.Align.CENTER);
+        }
+    }
+
+    /** Une étape d'arrangement ou de setlist. bars < 0 : pas de compteur de mesures. */
+    public static final class Block {
+        public final String title;
+        public final int color;
+        public int bars;
+        public Block(String title, int color, int bars) { this.title = title; this.color = color; this.bars = bars; }
+    }
+
+    /** Liste de blocs que l'on déplace en les tirant par la poignée. */
+    public static final class Arranger extends View {
+        public interface Listener { void onMove(int from, int to); void onBars(int i, int delta); void onRemove(int i); void onTap(int i); }
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final List<Block> blocks;
+        private final Listener listener;
+        private int drag = -1, target;
+        private float downX, downY, fingerY;
+
+        public Arranger(Context c, List<Block> blocks, Listener l) { super(c); this.blocks = blocks; listener = l; setClickable(true); }
+
+        private float rowH() { return dp(this, 56); }
+
+        @Override protected void onMeasure(int w, int h) { setMeasuredDimension(MeasureSpec.getSize(w), Math.round(rowH() * blocks.size() + dp(this, 16))); }
+
+        private int row(float y) { return Math.max(0, Math.min(blocks.size() - 1, (int) (y / rowH()))); }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            float x = e.getX(), y = e.getY(), w = getWidth();
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = x; downY = y; drag = -1;
+                    if (!blocks.isEmpty() && x < dp(this, 52) && y < rowH() * blocks.size()) {
+                        drag = target = row(y);
+                        fingerY = y;
+                        getParent().requestDisallowInterceptTouchEvent(true);
+                        invalidate();
+                    }
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (drag >= 0) {
+                        fingerY = y;
+                        target = row(y);
+                        // Fait défiler quand on approche d'un bord.
+                        android.graphics.Rect seen = new android.graphics.Rect();
+                        View parent = (View) getParent().getParent();
+                        if (getLocalVisibleRect(seen) && parent instanceof android.widget.ScrollView) {
+                            if (y > seen.bottom - dp(this, 36)) parent.scrollBy(0, (int) dp(this, 9));
+                            else if (y < seen.top + dp(this, 36)) parent.scrollBy(0, (int) -dp(this, 9));
+                        }
+                        invalidate();
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (drag >= 0) {
+                        int from = drag;
+                        drag = -1;
+                        invalidate();
+                        if (from != target) listener.onMove(from, target);
+                    } else if (Math.abs(x - downX) < dp(this, 12) && Math.abs(y - downY) < dp(this, 12) && y < rowH() * blocks.size()) {
+                        int i = row(y);
+                        float end = w - dp(this, 40);
+                        if (x > end) listener.onRemove(i);
+                        else if (blocks.get(i).bars >= 0 && x > end - dp(this, 112)) listener.onBars(i, x > end - dp(this, 56) ? 1 : -1);
+                        else listener.onTap(i);
+                    }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    drag = -1;
+                    invalidate();
+                    return true;
+                default: return true;
+            }
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            float rowH = rowH();
+            for (int shown = 0, i = 0; i < blocks.size(); i++) {
+                if (i == drag) continue;
+                if (drag >= 0 && shown == target) shown++;
+                draw(c, blocks.get(i), shown * rowH, false);
+                shown++;
+            }
+            if (drag >= 0) draw(c, blocks.get(drag), fingerY - rowH / 2, true);
+        }
+
+        private void draw(Canvas c, Block b, float y, boolean lifted) {
+            float w = getWidth(), h = rowH(), m = dp(this, 4), end = w - dp(this, 40), mid = y + h / 2;
+            RectF card = new RectF(m * 2, y + m, w - m * 2, y + h - m);
+            p.setShader(null);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(lifted ? 0x662B1A05 : 0x222B1A05);
+            c.drawRoundRect(new RectF(card.left, card.top + (lifted ? m * 2 : 3), card.right, card.bottom + (lifted ? m * 2 : 3)), m * 2, m * 2, p);
+            p.setColor(lifted ? 0xFFF6E7BC : 0xFFF5EFE1);
+            c.drawRoundRect(card, m * 2, m * 2, p);
+            p.setColor(b.color);
+            c.drawRect(dp(this, 42), card.top, dp(this, 49), card.bottom, p);
+            p.setColor(0xFF8F846D);
+            for (int i = -1; i <= 1; i++) for (int j = 0; j < 2; j++) c.drawCircle(dp(this, 21) + j * dp(this, 8), mid + i * dp(this, 7), dp(this, 2), p);
+            text(c, p, b.title, dp(this, 58), mid, dp(this, 16), (b.bars >= 0 ? end - dp(this, 116) : end) - dp(this, 62), 0xFF2C2822, Paint.Align.LEFT);
+            if (b.bars >= 0) {
+                text(c, p, "−", end - dp(this, 92), mid, dp(this, 24), 0, 0xFF2E5660, Paint.Align.CENTER);
+                text(c, p, "" + b.bars, end - dp(this, 56), mid, dp(this, 18), 0, 0xFF2C2822, Paint.Align.CENTER);
+                text(c, p, "+", end - dp(this, 20), mid, dp(this, 22), 0, 0xFF2E5660, Paint.Align.CENTER);
+            }
+            text(c, p, "×", w - dp(this, 24), mid, dp(this, 20), 0, 0xFFB1503A, Paint.Align.CENTER);
+        }
+    }
+
     /** Sélecteur à crans : une rainure et une pièce de métal sur le choix actif. */
     public static final class Segment extends View {
         public interface Listener { void onPick(int i); }
@@ -715,13 +1003,13 @@ public final class Ui {
             float w = getWidth(), h = getHeight(), cell = (w - dp(this, 6)) / names.length, r = dp(this, 8);
             p.setStyle(Paint.Style.FILL);
             p.setShader(null);
-            p.setColor(0xFFB8C9D8);
+            p.setColor(0xFFCCC0A2);
             c.drawRoundRect(new RectF(0, dp(this, 3), w, h - dp(this, 3)), r, r, p);
             for (int i = 0; i < names.length; i++) {
                 float x = dp(this, 3) + i * cell;
                 if (i == selected) {
                     RectF cap = new RectF(x, dp(this, 6), x + cell, h - dp(this, 6));
-                    p.setShader(new LinearGradient(0, cap.top, 0, cap.bottom, 0xFFFFFFFF, 0xFFD3E0EA, Shader.TileMode.CLAMP));
+                    p.setShader(new LinearGradient(0, cap.top, 0, cap.bottom, 0xFFFFFFFF, 0xFFDED3B8, Shader.TileMode.CLAMP));
                     c.drawRoundRect(cap, r - 2, r - 2, p);
                     p.setShader(null);
                     p.setColor(SKY);
@@ -750,7 +1038,7 @@ public final class Ui {
             float w = getWidth(), h = getHeight(), x = dp(this, icon == NONE ? 4 : 46);
             p.setStyle(Paint.Style.FILL);
             p.setShader(null);
-            if (isPressed()) { p.setColor(0x330FA3F5); c.drawRect(0, 0, w, h, p); }
+            if (isPressed()) { p.setColor(0x334F7D86); c.drawRect(0, 0, w, h, p); }
             p.setColor(0x33708AA3);
             c.drawRect(x, h - 2, w, h, p);
             if (icon != NONE) icon(c, p, icon, dp(this, 20), h / 2, dp(this, 18), DEEP);
@@ -771,10 +1059,10 @@ public final class Ui {
             RectF r = new RectF(getBounds());
             p.setShader(null);
             p.setStyle(Paint.Style.FILL);
-            p.setColor(dark ? 0xFF1C3A55 : 0xFF8FA6BA);
+            p.setColor(dark ? 0xFF3D3527 : 0xFFA89A79);
             c.drawRoundRect(r, 10 * d, 10 * d, p);
             r.inset(2 * d, 2 * d);
-            p.setShader(new LinearGradient(r.left, 0, r.right, 0, dark ? new int[]{0xFFD5E0EA, 0xFFEEF3F7, 0xFFC9D6E1} : new int[]{0xFFEAF0F5, 0xFFFFFFFF, 0xFFE2EAF1}, null, Shader.TileMode.CLAMP));
+            p.setShader(new LinearGradient(r.left, 0, r.right, 0, dark ? new int[]{0xFFDFD5BC, 0xFFF5EFE1, 0xFFD9CEB2} : new int[]{0xFFF1EADA, 0xFFFFFFFF, 0xFFE9E0CB}, null, Shader.TileMode.CLAMP));
             c.drawRoundRect(r, 8 * d, 8 * d, p);
             p.setShader(null);
             screw(c, p, r.left + 8 * d, r.bottom - 8 * d, 3.5f * d, .7f);
@@ -821,12 +1109,12 @@ public final class Ui {
             for (int r = 0; r < names.size(); r++) {
                 float y = r * rowH;
                 p.setShader(null);
-                p.setColor(0xFFD5E2ED);
+                p.setColor(0xFFDCD1B6);
                 c.drawRect(0, y + rowH - 1, getWidth(), y + rowH, p);
                 text(c, p, names.get(r), dp(this, 4), y + rowH / 2, dp(this, 12), x0 - dp(this, 8), INK, Paint.Align.LEFT);
                 for (int s = 0; s < 16; s++) {
                     int v = source.velocity(r, s);
-                    p.setColor(v == 0 ? (s / 4 % 2 == 0 ? 0xFFDCE6EF : 0xFFC9D8E5) : v < 65 ? 0xFF8FD6FF : v < 105 ? SKY : DEEP);
+                    p.setColor(v == 0 ? (s / 4 % 2 == 0 ? 0xFFE6DCC4 : 0xFFD5C9AC) : v < 65 ? 0xFFA9C2BE : v < 105 ? SKY : DEEP);
                     c.drawRoundRect(new RectF(x0 + s * cell + gap, y + gap * 3, x0 + (s + 1) * cell - gap, y + rowH - gap * 3), 4, 4, p);
                 }
             }

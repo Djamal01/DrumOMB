@@ -17,7 +17,7 @@ for r in "aaa111|Salegy Mahafaly|120|6/8|Salegy|Festif" "bbb222|Slow rock|72|4/4
   adb shell "run-as mg.onemanband cp /data/local/tmp/m.meta files/styles/$id.meta"
 done
 
-for s in live quick library kits mixer grid settings drawer; do
+for s in live quick library kits mixer grid settings drawer studio stage; do
   adb shell am force-stop mg.onemanband
   adb shell am start -W -n mg.onemanband/.MainActivity --es screen $s --ez play true
   sleep 6
@@ -32,6 +32,27 @@ for s in labels library kits; do
   if [ $s != labels ]; then adb shell input tap 60 592; sleep 3; fi
   adb exec-out screencap -p > out/$s-essai.png
 done
+
+# Studio : REC, décompte, quelques frappes.
+adb shell am force-stop mg.onemanband
+adb shell am start -W -n mg.onemanband/.MainActivity --es screen studio
+sleep 4
+adb shell input tap 75 1224
+sleep 3
+for t in "110 760" "330 760" "110 760" "530 870" "330 760" "110 990"; do adb shell input tap $t; done
+sleep 2
+adb exec-out screencap -p > out/studio-essai.png
+
+# Arrangement : nouvelle chanson puis fermeture de la fiche.
+adb shell am force-stop mg.onemanband
+adb shell am start -W -n mg.onemanband/.MainActivity --es screen arrange
+sleep 4
+adb shell input keyevent 4
+sleep 2
+adb exec-out screencap -p > out/arrange.png
+adb shell input swipe 40 520 40 900 800
+sleep 2
+adb exec-out screencap -p > out/arrange-glisse.png
 
 # Touches au hasard pour débusquer les plantages.
 adb shell am force-stop mg.onemanband

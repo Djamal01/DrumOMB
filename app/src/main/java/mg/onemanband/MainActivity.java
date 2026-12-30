@@ -52,10 +52,14 @@ public class MainActivity extends Activity {
     private static final String[] ACTIONS = {"Start/Stop", "Suivant", "Précédent", "Fill", "Tap", "Break", "Ending", "Var A", "Var B", "Var C", "Var D", "Intro"};
     private static final String[] SHORT = {"KICK","SNARE","RIM","HH","HH OUV.","TOM B.","TOM H.","CRASH","RIDE","TAMB.","CLOCHE","CONGA","TIMB.","BOIS","PERC","SPEC."};
     // Une couleur par famille d'instruments, pour repérer les tranches.
-    private static final int[] FAMILY = {0xFFD9364C, 0xFFE8742C, 0xFFE8742C, 0xFFB98A00, 0xFFB98A00, 0xFF0E9C6B, 0xFF0E9C6B, 0xFF0867BE,
-        0xFF0867BE, 0xFF7A4FC0, 0xFF7A4FC0, 0xFF9C4A8F, 0xFF9C4A8F, 0xFF7C6248, 0xFF56748F, 0xFF56748F};
-    private static final int RHYTHMS = 0, KITS = 1, SONGS = 2, MIXER = 3, GRID = 4, SETLISTS = 5, MAPPINGS = 6, SETTINGS = 7, ONE_SET = 8;
-    private static final String[] TABS = {"Rythmes", "Kits", "Chansons", "Mixeur", "Grille"};
+    private static final int[] FAMILY = {0xFFA8432F, 0xFFC06A2B, 0xFFC06A2B, 0xFFB08A2E, 0xFFB08A2E, 0xFF6E8446, 0xFF6E8446, 0xFF4F7D86,
+        0xFF4F7D86, 0xFF7D5F7E, 0xFF7D5F7E, 0xFF96566A, 0xFF96566A, 0xFF7C6248, 0xFF746B5A, 0xFF746B5A};
+    private static final int RHYTHMS = 0, KITS = 1, SONGS = 2, MIXER = 3, GRID = 4, SETLISTS = 5, MAPPINGS = 6, SETTINGS = 7, ONE_SET = 8, ARRANGE = 9;
+    private static final int[] GRIDS = {1, 48, 24, 32};
+    private static final int[] DRUMS = {36, 38, 39, 42, 46, 37, 41, 45, 50, 49, 51, 56}, PERCS = {63, 64, 62, 60, 61, 54, 65, 66, 82, 75, 76, 81};
+    private static final String[] DRUM_NAMES = {"Kick", "Snare", "Clap", "HH fermé", "HH ouvert", "Rim", "Tom bas", "Tom moyen", "Tom haut", "Crash", "Ride", "Cowbell"};
+    private static final String[] PERC_NAMES = {"Conga", "Conga grave", "Conga étouf.", "Bongo haut", "Bongo bas", "Tambourin", "Timbale", "Timbale gr.", "Shaker", "Claves", "Bois", "Triangle"};
+    private static final String[] TABS = {"Rythmes", "Kits", "Chansons", "Mixeur", "Créer"};
     private static final int[] TAB_ICONS = {Ui.LIST, Ui.DRUM, Ui.SONG, Ui.FADERS, Ui.GRID};
     private static final int[] CLICKS = {-1, 42, 37, 53, 76, 56, 75};
     private static final String[] CLICK_NAMES = {"Bip", "Charley", "Rim", "Cloche", "Bois", "Cowbell", "Claves"};
@@ -83,7 +87,22 @@ public class MainActivity extends Activity {
     private Ui.Foot startFoot;
     private final Ui.Key[] pads = new Ui.Key[Style.COUNT], fillPads = new Ui.Key[4];
     private final Ui.Fader[] faders = new Ui.Fader[Kit.CHANNELS + 1];
-    private final Ui.Key[] plates = new Ui.Key[Kit.CHANNELS];
+    private final Ui.Tape[] plates = new Ui.Tape[Kit.CHANNELS];
+    private Ui.Vu vu;
+    private View deck;
+    // Studio
+    private Pattern loop;
+    private final java.util.ArrayDeque<Pattern> undo = new java.util.ArrayDeque<>();
+    private Ui.Roll roll;
+    private Ui.Key recKey, loopKey;
+    private boolean studioOn, recording, erasing, metro = true, percussions;
+    private int createMode, grid = 2, studioBpm;
+    private volatile int bufferFrames = 1024;
+    // Arrangement et setlist
+    private Song draft;
+    private String draftId = "";
+    private final List<String> liveSet = new ArrayList<>();
+    private int liveAt;
     private final float[] levels = new float[Kit.CHANNELS + 1];
     private boolean onLive, locked, mapEnabled, kitReady, startedNow;
     private int edited = Style.MAIN, barShown, learning = -1, page, shownPage = -1, facet;
@@ -114,7 +133,9 @@ public class MainActivity extends Activity {
         if (tempoKey != null) tempoKey.text(engine.bpm + " BPM");
         if (lcd != null) updateLcd(playing, queued, beat, run);
         for (int c = 0; c < faders.length; c++) if (faders[c] != null) faders[c].level(levels[c]);
-        for (int c = 0; c < plates.length; c++) if (plates[c] != null) plates[c].led(levels[c] > .25f ? Ui.WHITE : 0x55000000);
+        for (int c = 0; c < plates.length; c++) if (plates[c] != null) plates[c].lit(levels[c] > .25f);
+        if (vu != null) vu.level(levels[Kit.CHANNELS]);
+        if (roll != null) updateStudio();
     }
 
     private void paint(Ui.Key k, boolean available, boolean playing, boolean queued, boolean blink) {
@@ -197,8 +218,12 @@ public class MainActivity extends Activity {
         String screen = getIntent().getStringExtra("screen");
         List<String> names = Arrays.asList("library", "kits", "songs", "mixer", "grid", "setlists", "mappings", "settings");
         page = Math.max(0, names.indexOf(screen));
-        if ("live".equals(screen) || "quick".equals(screen)) showLive(); else showNav();
+        if ("grid".equals(screen)) createMode = 1;
+        if ("studio".equals(screen)) page = GRID;
+        if ("live".equals(screen) || "quick".equals(screen) || "stage".equals(screen)) showLive(); else showNav();
         if ("drawer".equals(screen)) openDrawer();
+        if ("arrange".equals(screen)) newSong();
+        if ("stage".equals(screen)) { prefs.edit().putBoolean("stage", true).apply(); showLive(); }
         if ("quick".equals(screen)) openQuick();
         if ("labels".equals(screen) && !lib.list(Library.STYLES, "").isEmpty())
             labelDialog(Library.STYLES, new ArrayList<>(Arrays.asList(lib.list(Library.STYLES, "").get(0).id)));
@@ -297,7 +322,7 @@ public class MainActivity extends Activity {
         } catch (Exception e) { error("Chanson illisible", e); }
     }
 
-    private void freeMode() { song = null; songId = ""; engine.setSong(null); }
+    private void freeMode() { song = null; songId = ""; liveSet.clear(); engine.setSong(null); }
 
     // ---------- Écoute d'un rythme ou d'un kit ----------
 
@@ -326,6 +351,9 @@ public class MainActivity extends Activity {
 
     private void play(String key, Style style, SoundBank bank) {
         if (!key.equals(previewKey)) return;
+        preview.allowEmpty = false;
+        preview.countInBars = 0;
+        preview.click = false;
         preview.setBank(bank);
         preview.setStyle(style);
         preview.master = engine.master;
@@ -349,7 +377,7 @@ public class MainActivity extends Activity {
     }
 
     private void forgetViews() {
-        lcd = null; tempoKnob = null; playKey = null; tempoKey = null; startFoot = null; overlay = null;
+        lcd = null; tempoKnob = null; playKey = null; tempoKey = null; startFoot = null; overlay = null; vu = null; deck = null; roll = null; recKey = null; loopKey = null;
         body = null; bodyScroll = null; tabs = null; lcdSeen = "";
         Arrays.fill(pads, null);
         Arrays.fill(fillPads, null);
@@ -361,6 +389,7 @@ public class MainActivity extends Activity {
 
     private void showLive() {
         stopPreview();
+        stopStudio();
         onLive = true;
         forgetViews();
         root = new Ui.Root(this, () -> { if (!locked) showNav(); }, () -> { if (!locked) openQuick(); });
@@ -386,6 +415,14 @@ public class MainActivity extends Activity {
         lock.on(() -> say("Maintenez pour " + (locked ? "déverrouiller" : "verrouiller")));
         head.addView(lock, new LinearLayout.LayoutParams(dp(52), -1));
 
+        if (song != null && liveAt + 1 < liveSet.size()) {
+            Ui.Key next = key("Suivante : " + lib.meta(Library.SONGS, liveSet.get(liveAt + 1)).getProperty("name", "?"), null).size(15);
+            next.colors(Ui.FLASH, Ui.INK);
+            next.on(() -> { if (engine.isPlaying()) say("Maintenez pour changer de chanson"); else if (!locked) playFromSet(liveSet, liveAt + 1); });
+            next.setOnLongClickListener(x -> { if (!locked) playFromSet(liveSet, liveAt + 1); return true; });
+            fixed(screen, 42).addView(next, new LinearLayout.LayoutParams(-1, -1));
+        }
+        boolean stage = prefs.getBoolean("stage", false);
         LinearLayout upper = column(), lower = column();
         if (landscape()) {
             LinearLayout sides = weighted(screen, 1);
@@ -401,6 +438,30 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams screenSize = new LinearLayout.LayoutParams(-1, 0, 2.7f);
         screenSize.setMargins(dp(2), dp(6), dp(2), dp(4));
         upper.addView(lcd, screenSize);
+        if (stage) {
+            LinearLayout tempo = weighted(upper, .65f);
+            cell(tempo, instant("-1", () -> setBpm(engine.bpm - 1)).size(24), 1);
+            cell(tempo, instant("TAP", () -> act(4)).size(22), 1.6f);
+            cell(tempo, instant("+1", () -> setBpm(engine.bpm + 1)).size(24), 1);
+            for (int row = 0; row < 2; row++) {
+                LinearLayout line = weighted(lower, 1.5f);
+                for (int i = row * 2; i < row * 2 + 2; i++) {
+                    int v = i;
+                    pads[Style.MAIN + i] = instant("" + (char) ('A' + i), () -> act(7 + v)).size(44);
+                    cell(line, pads[Style.MAIN + i], 1);
+                }
+            }
+            LinearLayout big = weighted(lower, 1.1f);
+            cell(big, instant("FILL", () -> act(3)).size(24), 1);
+            Ui.Key stageBreak = instant("BREAK", () -> act(5)).icon(Ui.BOLT).size(18);
+            stageBreak.colors(Ui.FLASH, Ui.INK);
+            cell(big, stageBreak, 1);
+            LinearLayout ends = weighted(lower, .8f);
+            pads[Style.INTRO] = instant("INTRO", () -> act(11)).size(16);
+            pads[Style.ENDING] = instant("ENDING", () -> act(6)).size(16);
+            cell(ends, pads[Style.INTRO], 1);
+            cell(ends, pads[Style.ENDING], 1);
+        } else {
         LinearLayout knobs = weighted(upper, 1);
         tempoKnob = new Ui.Knob(this, "TEMPO", 30, 300, engine.bpm, Ui.WHITE, v -> { if (!locked) setBpm(v); });
         cell(knobs, tempoKnob, 1);
@@ -433,6 +494,8 @@ public class MainActivity extends Activity {
         Ui.Key brk = instant("BREAK", () -> act(5)).icon(Ui.BOLT).size(13);
         brk.colors(Ui.FLASH, Ui.INK);
         cell(extra, brk, 1);
+
+        }
 
         LinearLayout feet = weighted(lower, 1.55f);
         feet.setPadding(dp(14), dp(4), dp(14), 0);
@@ -505,6 +568,7 @@ public class MainActivity extends Activity {
     }
 
     private void playSettings(LinearLayout panel) {
+        flag(panel, "Mode scène (grosses touches)", "stage", prefs.getBoolean("stage", false), v -> { if (onLive) showLive(); });
         flag(panel, "Auto-fill au changement de variation", "autoFill", engine.autoFill, v -> engine.autoFill = v);
         flag(panel, "Métronome pendant le jeu", "click", engine.click, v -> engine.click = v);
         flag(panel, "Clic à gauche, batterie à droite", "split", engine.splitClick, v -> engine.splitClick = v);
@@ -536,6 +600,7 @@ public class MainActivity extends Activity {
 
     private void showNav() {
         onLive = false;
+        stopStudio();
         forgetViews();
         shownPage = -1;
         boolean wide = landscape();
@@ -553,7 +618,7 @@ public class MainActivity extends Activity {
         live.colors(Ui.SKY, Ui.WHITE);
         head.addView(live, new LinearLayout.LayoutParams(dp(68), -1));
 
-        tabs = new Ui.Tabs(this, TABS, TAB_ICONS, page, this::go);
+        tabs = new Ui.Tabs(this, TABS, TAB_ICONS, page == ARRANGE ? SONGS : page, this::go);
         screen.addView(tabs, new LinearLayout.LayoutParams(-1, dp(wide ? 38 : 54)));
         body = new FrameLayout(this);
         screen.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -562,6 +627,7 @@ public class MainActivity extends Activity {
         edge.setBackgroundColor(0xFF7F9AB0);
         screen.addView(edge, new LinearLayout.LayoutParams(-1, dp(2)));
         LinearLayout deck = column();
+        this.deck = deck;
         deck.setBackground(new Ui.Plate(this, false, true));
         deck.setPadding(dp(24), dp(5), dp(24), dp(7));
         screen.addView(deck);
@@ -592,7 +658,7 @@ public class MainActivity extends Activity {
 
     private void go(int p) {
         closeOverlay();
-        if (p != page) { saveMix(); stopPreview(); query = ""; value = ""; facet = 0; }
+        if (p != page) { saveMix(); stopPreview(); stopStudio(); query = ""; value = ""; facet = 0; }
         page = p;
         if (onLive || body == null) showNav(); else refreshPage();
     }
@@ -602,13 +668,17 @@ public class MainActivity extends Activity {
         if (onLive || body == null) return;
         int scrollY = shownPage == page && bodyScroll != null ? bodyScroll.getScrollY() : 0;
         shownPage = page;
-        tabs.select(page < 5 ? page : -1);
+        tabs.select(page < 5 ? page : page == ARRANGE ? SONGS : -1);
+        // Le studio et l'arrangement prennent toute la hauteur.
+        deck.setVisibility(page == ARRANGE || page == GRID && createMode == 0 ? View.GONE : View.VISIBLE);
+        roll = null; recKey = null; loopKey = null; vu = null;
         body.removeAllViews();
         bodyScroll = null;
         Arrays.fill(faders, null);
         Arrays.fill(plates, null);
         LinearLayout content = column();
         if (page == MIXER) { body.addView(content, new FrameLayout.LayoutParams(-1, -1)); mixerPage(content); }
+        else if (page == GRID && createMode == 0) { body.addView(content, new FrameLayout.LayoutParams(-1, -1)); createSwitch(content); studioPage(content); }
         else {
             LinearLayout fixedTop = column(), list = column();
             body.addView(content, new FrameLayout.LayoutParams(-1, -1));
@@ -622,7 +692,8 @@ public class MainActivity extends Activity {
             else if (page == SONGS) libraryPage(fixedTop, list, Library.SONGS);
             else if (page == SETLISTS) libraryPage(fixedTop, list, Library.SETS);
             else if (page == MAPPINGS) libraryPage(fixedTop, list, Library.MAPS);
-            else if (page == GRID) gridPage(fixedTop, list);
+            else if (page == GRID) { createSwitch(fixedTop); gridPage(fixedTop, list); }
+            else if (page == ARRANGE) arrangePage(fixedTop, list);
             else if (page == SETTINGS) settingsPage(list);
             else setPage(fixedTop, list);
             ScrollView s = bodyScroll;
@@ -633,10 +704,10 @@ public class MainActivity extends Activity {
 
     private void title(LinearLayout top) {
         String name = page == SETLISTS ? "Setlists" : page == MAPPINGS ? "Mappings" : page == SETTINGS ? "Réglages"
-            : lib.meta(Library.SETS, setId).getProperty("name", "Setlist");
+            : page == ARRANGE ? draft.name : lib.meta(Library.SETS, setId).getProperty("name", "Setlist");
         LinearLayout line = fixed(top, 46);
         line.setPadding(dp(8), 0, 0, 0);
-        line.addView(key("", () -> go(page == ONE_SET ? SETLISTS : RHYTHMS)).icon(Ui.BACK), new LinearLayout.LayoutParams(dp(52), -1));
+        line.addView(key("", () -> go(page == ONE_SET ? SETLISTS : page == ARRANGE ? SONGS : RHYTHMS)).icon(Ui.BACK), new LinearLayout.LayoutParams(dp(52), -1));
         TextView t = label(line, name, 20, Ui.INK);
         t.setPadding(dp(10), dp(8), 0, 0);
     }
@@ -691,7 +762,7 @@ public class MainActivity extends Activity {
     // ---------- Mixeur : une tranche encadrée par instrument ----------
 
     private void mixerPage(LinearLayout content) {
-        content.setBackgroundColor(0xFFC5D7E6);
+        content.setBackgroundColor(0xFFD8CCAE);
         content.setPadding(dp(4), dp(6), dp(4), dp(6));
         Set<Integer> used = new HashSet<>();
         for (Pattern p : engine.style().sections) if (p != null) for (int n : p.notes()) used.add(Kit.channelFor(n));
@@ -718,13 +789,13 @@ public class MainActivity extends Activity {
         lp.setMargins(dp(3), 0, dp(3), 0);
         parent.addView(box, lp);
 
-        Ui.Key name = key(master ? "GÉNÉRAL" : SHORT[ch], null).size(14);
-        name.colors(master ? Ui.INK : used ? FAMILY[ch] : 0xFF98AABA, Ui.WHITE);
+        Ui.Tape name = new Ui.Tape(this, master ? "GÉNÉRAL" : SHORT[ch], master ? Ui.INK : used ? FAMILY[ch] : 0xFFA89E88);
         if (!master) {
             plates[ch] = name;
-            name.on(() -> say(Kit.NAMES[ch] + (used ? "" : " : absent de ce rythme")));
+            name.setAlpha(used ? 1 : .55f);
+            name.setOnClickListener(x -> say(Kit.NAMES[ch] + (used ? "" : " : absent de ce rythme")));
         }
-        box.addView(name, new LinearLayout.LayoutParams(-1, dp(wide ? 36 : 50)));
+        box.addView(name, new LinearLayout.LayoutParams(-1, dp(wide ? 36 : 46)));
 
         TextView amount = new TextView(this);
         amount.setGravity(Gravity.CENTER);
@@ -733,11 +804,10 @@ public class MainActivity extends Activity {
         float start = master ? engine.master : engine.volume[ch];
         amount.setText(Math.round(start * 100) + " %");
 
-        Ui.Knob knob = master
-            ? new Ui.Knob(this, "CLIC", 0, 100, Math.round(engine.clickVolume * 100), Ui.INK,
-                v -> { engine.clickVolume = v / 100f; prefs.edit().putInt("clickVol", v).apply(); })
-            : new Ui.Knob(this, "PAN", -100, 100, Math.round(engine.pan[ch] * 100), Ui.INK, v -> engine.pan[ch] = v / 100f);
-        if (!wide) box.addView(knob, new LinearLayout.LayoutParams(-1, dp(68)));
+        View top;
+        if (master) { vu = new Ui.Vu(this); top = vu; }
+        else top = new Ui.Knob(this, "PAN", -100, 100, Math.round(engine.pan[ch] * 100), Ui.INK, v -> engine.pan[ch] = v / 100f);
+        if (!wide) box.addView(top, new LinearLayout.LayoutParams(-1, dp(68)));
 
         LinearLayout buttons = new LinearLayout(this);
         box.addView(buttons, new LinearLayout.LayoutParams(-1, dp(wide ? 34 : 42)));
@@ -828,7 +898,7 @@ public class MainActivity extends Activity {
         if (key == KeyEvent.KEYCODE_BACK) {
             if (overlay != null) closeOverlay();
             else if (onLive) { if (locked) say("Écran verrouillé"); else showNav(); }
-            else if (page >= SETLISTS) go(page == ONE_SET ? SETLISTS : RHYTHMS);
+            else if (page >= SETLISTS) go(page == ONE_SET ? SETLISTS : page == ARRANGE ? SONGS : RHYTHMS);
             else new AlertDialog.Builder(this).setMessage("Quitter ?").setPositiveButton("Quitter", (d, w) -> { saveMix(); finish(); }).setNegativeButton("Rester", null).show();
             return true;
         }
@@ -947,7 +1017,7 @@ public class MainActivity extends Activity {
             }
         }
         View edge = new View(this);
-        edge.setBackgroundColor(0xFF9DB6CB);
+        edge.setBackgroundColor(0xFFBBAC8A);
         top.addView(edge, new LinearLayout.LayoutParams(-1, dp(1)));
 
         if (labelled && value.isEmpty() && query.isEmpty()) {
@@ -1085,7 +1155,7 @@ public class MainActivity extends Activity {
         if (dir.equals(Library.STYLES)) { stopPreview(); freeMode(); loadStyle(id); refreshPage(); }
         else if (dir.equals(Library.KITS)) { stopPreview(); loadKit(id); }
         else if (dir.equals(Library.MAPS)) { loadMap(id); say(mapEnabled ? "Mapping actif" : "Mapping choisi (désactivé dans Réglages)"); refreshPage(); }
-        else if (dir.equals(Library.SONGS)) loadSong(id);
+        else if (dir.equals(Library.SONGS)) { liveSet.clear(); loadSong(id); }
         else { setId = id; go(ONE_SET); }
     }
 
@@ -1095,7 +1165,7 @@ public class MainActivity extends Activity {
         choices.add(item.favorite ? "Retirer des favoris" : "Favori");
         choices.add("Supprimer");
         if (dir.equals(Library.STYLES) || dir.equals(Library.KITS)) choices.add("Étiquettes");
-        if (dir.equals(Library.SONGS)) choices.add("Modifier");
+        if (dir.equals(Library.SONGS)) choices.add("Arranger");
         new AlertDialog.Builder(this).setTitle(item.name).setItems(choices.toArray(new String[0]), (d, w) -> {
             Properties p = lib.meta(dir, item.id);
             String choice = choices.get(w);
@@ -1105,7 +1175,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Supprimer", (x, y) -> { stopPreview(); lib.delete(dir, item.id); banks.remove(item.id); refreshPage(); })
                 .setNegativeButton("Annuler", null).show();
             else if (choice.equals("Étiquettes")) labelDialog(dir, new ArrayList<>(Arrays.asList(item.id)));
-            else editSong(item.id, Song.load(lib.props(lib.data(dir, item.id))));
+            else { draft = Song.load(lib.props(lib.data(dir, item.id))); draftId = item.id; go(ARRANGE); }
         }).show();
     }
 
@@ -1115,42 +1185,88 @@ public class MainActivity extends Activity {
     }
 
     private void newSong() {
-        Song s = new Song();
-        s.style = styleId; s.kit = kitId; s.map = mapId; s.bpm = engine.bpm;
-        s.setSteps("Intro 4\nVar A 16\nFill A 1\nVar B 16\nEnding 4");
-        editSong(Library.newId(), s);
+        draft = new Song();
+        draft.name = "Nouvelle chanson";
+        draft.style = styleId; draft.kit = kitId; draft.map = mapId; draft.bpm = engine.bpm;
+        draft.setSteps("Intro 4\nVar A 16\nFill A 1\nVar B 16\nEnding 4");
+        draftId = Library.newId();
+        saveDraft();
+        go(ARRANGE);
+        editInfos();
     }
 
-    private void editSong(String id, Song s) {
+    private void saveDraft() {
+        try {
+            lib.write(lib.data(Library.SONGS, draftId), draft.save());
+            Properties p = lib.meta(Library.SONGS, draftId);
+            p.setProperty("name", draft.name);
+            lib.saveMeta(Library.SONGS, draftId, p);
+            if (draftId.equals(songId)) freeMode();
+        } catch (Exception e) { error("Chanson non enregistrée", e); }
+    }
+
+    private int sectionColor(int s) { return s == Style.INTRO || s == Style.ENDING ? 0xFF4F7D86 : s >= Style.FILL ? 0xFFD6A23E : 0xFF77914A; }
+
+    private void changed() { saveDraft(); ui.post(this::refreshPage); }
+
+    private void arrangePage(LinearLayout top, LinearLayout list) {
+        title(top);
+        LinearLayout tools = fixed(top, 46);
+        tools.setPadding(dp(8), 0, dp(8), 0);
+        cell(tools, key("Infos : " + draft.bpm + " BPM " + draft.key, this::editInfos).size(14), 1.6f);
+        Ui.Key play = key("Jouer", () -> { liveSet.clear(); loadSong(draftId); }).size(16);
+        play.colors(Ui.SKY, Ui.WHITE);
+        cell(tools, play, 1);
+        label(top, "Toucher pour ajouter. Tirer la poignée pour déplacer.", 12, Ui.SOFT).setPadding(dp(10), dp(4), 0, 0);
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        LinearLayout palette = new LinearLayout(this);
+        scroll.addView(palette);
+        top.addView(scroll, new LinearLayout.LayoutParams(-1, dp(44)));
+        for (int s = 0; s < Style.COUNT; s++) {
+            int sec = s;
+            Ui.Key chip = key(Style.NAMES[s], () -> {
+                if (draft.steps.size() >= 200) return;
+                draft.steps.add(new int[]{sec, sec >= Style.FILL && sec < Style.ENDING ? 1 : sec >= Style.MAIN && sec < Style.FILL ? 8 : 4});
+                changed();
+            }).size(13);
+            chip.colors(sectionColor(s), Ui.WHITE);
+            palette.addView(chip, new LinearLayout.LayoutParams(dp(68), -1));
+        }
+        List<Ui.Block> blocks = new ArrayList<>();
+        for (int[] s : draft.steps) blocks.add(new Ui.Block(Style.NAMES[s[0]], sectionColor(s[0]), s[1]));
+        list.addView(new Ui.Arranger(this, blocks, new Ui.Arranger.Listener() {
+            @Override public void onMove(int from, int to) { draft.steps.add(to, draft.steps.remove(from)); changed(); }
+            @Override public void onBars(int i, int delta) { draft.steps.get(i)[1] = Math.max(1, Math.min(999, draft.steps.get(i)[1] + delta)); changed(); }
+            @Override public void onRemove(int i) { draft.steps.remove(i); changed(); }
+            @Override public void onTap(int i) {
+                new AlertDialog.Builder(MainActivity.this).setTitle("Section").setItems(Style.NAMES, (d, w) -> { draft.steps.get(i)[0] = w; changed(); }).show();
+            }
+        }), new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void editInfos() {
+        Song s = draft;
         LinearLayout f = column();
         f.setPadding(dp(16), 0, dp(16), 0);
         EditText name = field(f, "Nom", s.name, false);
         EditText bpm = field(f, "BPM", "" + s.bpm, false);
         EditText key = field(f, "Tonalité", s.key, false);
         EditText notes = field(f, "Notes", s.notes, false);
-        EditText steps = field(f, "Étapes : section et nombre de mesures", s.stepsText(), true);
         f.addView(new Ui.Switch(this, "Tempo verrouillé", s.lockTempo, on -> s.lockTempo = on), new LinearLayout.LayoutParams(-1, dp(48)));
         f.addView(new Ui.Row(this, Ui.DRUM, "Associer le rythme et le kit actuels", styleName() + "  ·  " + kitName(),
             () -> { s.style = styleId; s.kit = kitId; s.map = mapId; say("Associés"); }), new LinearLayout.LayoutParams(-1, dp(56)));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(f);
-        new AlertDialog.Builder(this).setTitle("Chanson").setView(scroll).setNegativeButton("Annuler", null).setPositiveButton("Enregistrer", (d, w) -> {
+        new AlertDialog.Builder(this).setTitle("Chanson").setView(scroll).setNegativeButton("Annuler", null).setPositiveButton("OK", (d, w) -> {
             s.name = name.getText().toString();
             s.bpm = Math.max(30, Math.min(300, number(bpm.getText().toString(), s.bpm)));
             s.key = key.getText().toString();
             s.notes = notes.getText().toString();
-            int bad = s.setSteps(steps.getText().toString());
-            try {
-                lib.write(lib.data(Library.SONGS, id), s.save());
-                Properties p = lib.meta(Library.SONGS, id);
-                p.setProperty("name", s.name);
-                lib.saveMeta(Library.SONGS, id, p);
-                if (id.equals(songId)) freeMode();
-                if (bad > 0) say(bad + " ligne(s) d'étapes ignorée(s)");
-                refreshPage();
-            } catch (Exception e) { error("Chanson non enregistrée", e); }
+            changed();
         }).show();
     }
+
+    // ---------- Setlist ----------
 
     private void setPage(LinearLayout top, LinearLayout list) {
         List<String> ids = new ArrayList<>();
@@ -1164,18 +1280,24 @@ public class MainActivity extends Activity {
             for (int i = 0; i < names.length; i++) names[i] = all.get(i).name;
             new AlertDialog.Builder(this).setTitle("Chanson").setItems(names, (d, w) -> { ids.add(all.get(w).id); saveSet(ids); }).show();
         }).size(14), 1);
-        for (int i = 0; i < ids.size(); i++) {
-            int n = i;
-            item(list, (i + 1) + ". " + lib.meta(Library.SONGS, ids.get(i)).getProperty("name", "?"), "Toucher pour jouer", "", false, false, false,
-                ids.get(i).equals(songId), false, zone -> {
-                    if (zone != Ui.Item.MENU_ZONE) loadSong(ids.get(n));
-                    else new AlertDialog.Builder(this).setItems(new String[]{"Monter", "Descendre", "Retirer"}, (d, w) -> {
-                        String id = ids.remove(n);
-                        if (w < 2) ids.add(Math.max(0, Math.min(ids.size(), n + (w == 0 ? -1 : 1))), id);
-                        saveSet(ids);
-                    }).show();
-                });
-        }
+        label(top, "Toucher pour jouer. Tirer la poignée pour changer l'ordre.", 12, Ui.SOFT).setPadding(dp(10), dp(4), 0, dp(2));
+        List<Ui.Block> blocks = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i++)
+            blocks.add(new Ui.Block((i + 1) + ". " + lib.meta(Library.SONGS, ids.get(i)).getProperty("name", "?"), ids.get(i).equals(songId) ? 0xFF77914A : 0xFF4F7D86, -1));
+        list.addView(new Ui.Arranger(this, blocks, new Ui.Arranger.Listener() {
+            @Override public void onMove(int from, int to) { ids.add(to, ids.remove(from)); ui.post(() -> saveSet(ids)); }
+            @Override public void onBars(int i, int delta) { }
+            @Override public void onRemove(int i) { ids.remove(i); ui.post(() -> saveSet(ids)); }
+            @Override public void onTap(int i) { playFromSet(ids, i); }
+        }), new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void playFromSet(List<String> ids, int at) {
+        List<String> copy = new ArrayList<>(ids);
+        liveSet.clear();
+        liveSet.addAll(copy);
+        liveAt = at;
+        loadSong(copy.get(at));
     }
 
     private void saveSet(List<String> ids) {
@@ -1183,6 +1305,239 @@ public class MainActivity extends Activity {
         p.setProperty("songs", String.join(",", ids));
         try { lib.write(lib.data(Library.SETS, setId), p); } catch (Exception e) { error("Setlist non enregistrée", e); }
         refreshPage();
+    }
+
+    // ---------- Studio : composer en jouant ----------
+
+    private void createSwitch(LinearLayout top) {
+        top.addView(new Ui.Segment(this, new String[]{"Pads", "Grille"}, createMode, i -> {
+            if (i == createMode) return;
+            createMode = i;
+            stopStudio();
+            ui.post(this::refreshPage);
+        }), new LinearLayout.LayoutParams(-1, dp(42)));
+    }
+
+    private java.io.File studioFile() { return new java.io.File(getFilesDir(), "studio.dat"); }
+
+    private void loadLoop() {
+        if (loop != null) return;
+        studioBpm = engine.bpm;
+        try (InputStream in = new java.io.FileInputStream(studioFile())) {
+            Style s = Style.fromBytes(Library.readAll(in, 2_000_000));
+            loop = s.sections[Style.MAIN];
+            studioBpm = s.bpm;
+        } catch (Exception e) { loop = null; }
+        if (loop == null) loop = new Pattern(Pattern.PPQ * 4, 2);
+    }
+
+    private Style loopStyle() {
+        Style s = new Style();
+        s.bpm = studioBpm;
+        s.sections[Style.MAIN] = loop;
+        return s;
+    }
+
+    /** Prépare le second moteur pour faire tourner la boucle. */
+    private void studio() {
+        if (studioOn) return;
+        stopPreview();
+        engine.stop();
+        preview.allowEmpty = true;
+        preview.countInBars = 1;
+        preview.click = metro;
+        preview.clickNote = engine.clickNote;
+        preview.clickVolume = engine.clickVolume;
+        preview.master = engine.master;
+        preview.tail = engine.tail;
+        preview.dynamics = engine.dynamics;
+        preview.setBank(engine.bank());
+        preview.setStyle(loopStyle());
+        preview.resetMix();
+        for (int c = 0; c < Kit.CHANNELS; c++) { preview.volume[c] = engine.volume[c]; preview.pan[c] = engine.pan[c]; }
+        studioOn = true;
+    }
+
+    private void stopStudio() {
+        if (!studioOn) return;
+        studioOn = false;
+        recording = false;
+        erasing = false;
+        preview.stop();
+        preview.click = false;
+        preview.countInBars = 0;
+        preview.allowEmpty = false;
+        saveLoop();
+    }
+
+    private void saveLoop() {
+        if (loop == null) return;
+        try { lib.write(studioFile(), loopStyle().toBytes()); } catch (Exception e) { say("Boucle non gardée"); }
+    }
+
+    private void remember() {
+        undo.push(loop.resized(loop.length / loop.barTicks));
+        while (undo.size() > 100) undo.removeLast();
+    }
+
+    private void useLoop(Pattern p) {
+        loop = p;
+        if (studioOn) preview.setPattern(Style.MAIN, p);
+        if (roll != null) roll.changed();
+    }
+
+    private void hit(int note, int velocity) {
+        studio();
+        if (erasing) {
+            if (loop.notes().contains(note)) { remember(); synchronized (preview) { loop.clear(0, loop.length, note); } roll.changed(); }
+            return;
+        }
+        preview.audition(note, velocity);
+        if (recording && preview.isPlaying()) {
+            remember();
+            double latency = (double) bufferFrames / rate + .02;
+            if (preview.record(note, velocity, GRIDS[grid], latency) < 0) undo.poll();
+            roll.changed();
+        }
+    }
+
+    private void updateStudio() {
+        boolean run = studioOn && preview.isPlaying();
+        if (!run) recording = false;
+        float at = run ? preview.progress() : -1;
+        roll.show(loop, at, run && at < 0 ? "Décompte…" : !run && loop.isEmpty() ? "Touchez REC puis jouez les pads" : "");
+        recKey.colors(recording ? Ui.RED : Ui.ALU, recording ? Ui.WHITE : Ui.RED);
+        loopKey.icon(run ? Ui.STOP : Ui.PLAY);
+    }
+
+    private void studioPage(LinearLayout content) {
+        loadLoop();
+        content.setPadding(dp(5), 0, dp(5), dp(4));
+        int bars = loop.length / loop.barTicks;
+        LinearLayout settings = fixed(content, 44);
+        cell(settings, key(bars + (bars > 1 ? " mes." : " mesure"), () -> {
+            String[] names = {"1 mesure", "2 mesures", "4 mesures", "8 mesures"};
+            new AlertDialog.Builder(this).setTitle("Longueur de la boucle").setItems(names, (d, w) -> { remember(); useLoop(loop.resized(1 << w)); refreshPage(); }).show();
+        }).size(14), 1.2f);
+        cell(settings, key(loop.barTicks == 288 ? "6/8" : loop.barTicks == 192 ? "2/4" : "4/4", () -> {
+            String[] names = {"4/4", "6/8", "2/4"};
+            int[] ticks = {384, 288, 192};
+            new AlertDialog.Builder(this).setTitle("Mesure (la boucle repart à vide)").setItems(names, (d, w) -> {
+                remember();
+                useLoop(new Pattern(ticks[w], bars));
+                refreshPage();
+            }).show();
+        }).size(14), .8f);
+        cell(settings, key(studioBpm + " BPM", () -> prompt("BPM (30 à 300)", "" + studioBpm, false, v -> {
+            studioBpm = Math.max(30, Math.min(300, number(v, studioBpm)));
+            if (studioOn) preview.bpm = studioBpm;
+            refreshPage();
+        })).size(14), 1.2f);
+        Ui.Key click = key("CLIC", null).size(13);
+        click.colors(metro ? Ui.GREEN : Ui.ALU, metro ? Ui.WHITE : Ui.INK);
+        click.on(() -> {
+            metro = !metro;
+            if (studioOn) preview.click = metro;
+            click.colors(metro ? Ui.GREEN : Ui.ALU, metro ? Ui.WHITE : Ui.INK);
+        });
+        cell(settings, click, .8f);
+        cell(settings, key("", this::studioMenu).icon(Ui.MORE), .6f);
+        content.addView(new Ui.Segment(this, new String[]{"Libre", "1/8", "1/16", "Triolet"}, grid, i -> grid = i), new LinearLayout.LayoutParams(-1, dp(42)));
+
+        roll = new Ui.Roll(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 0, 1);
+        lp.setMargins(0, dp(2), 0, dp(2));
+        content.addView(roll, lp);
+        int[] notes = percussions ? PERCS : DRUMS;
+        List<Ui.Pad> shown = new ArrayList<>();
+        for (int r = 0; r < 4; r++) {
+            LinearLayout line = weighted(content, .85f);
+            for (int c = 0; c < 3; c++) {
+                int i = r * 3 + c;
+                Ui.Pad pad = new Ui.Pad(this, (percussions ? PERC_NAMES : DRUM_NAMES)[i], FAMILY[Kit.channelFor(notes[i])], v -> hit(notes[i], v));
+                pad.erase(erasing);
+                shown.add(pad);
+                cell(line, pad, 1);
+            }
+        }
+        LinearLayout transport = fixed(content, 56);
+        recKey = instant("REC", () -> {
+            studio();
+            erasing = false;
+            for (Ui.Pad p : shown) p.erase(false);
+            recording = !recording;
+            if (recording && !preview.isPlaying()) preview.start(false);
+        }).size(16);
+        loopKey = instant("", () -> {
+            studio();
+            if (preview.isPlaying()) { preview.stop(); recording = false; saveLoop(); }
+            else preview.start(false);
+        }).icon(Ui.PLAY);
+        cell(transport, recKey, 1.2f);
+        cell(transport, loopKey, 1.2f);
+        cell(transport, key("Annuler", () -> { if (!undo.isEmpty()) { useLoop(undo.pop()); refreshPage(); } }).size(13), 1);
+        Ui.Key gum = key("Gomme", null).size(13);
+        gum.colors(erasing ? Ui.RED : Ui.ALU, erasing ? Ui.WHITE : Ui.INK);
+        gum.on(() -> {
+            erasing = !erasing;
+            gum.colors(erasing ? Ui.RED : Ui.ALU, erasing ? Ui.WHITE : Ui.INK);
+            for (Ui.Pad p : shown) p.erase(erasing);
+            if (erasing) say("Touchez un pad pour effacer son instrument");
+        });
+        cell(transport, gum, 1);
+        Ui.Key save = key("Garder", this::keepLoop).size(13);
+        save.colors(Ui.SKY, Ui.WHITE);
+        cell(transport, save, 1);
+    }
+
+    private void studioMenu() {
+        String[] choices = {percussions ? "Pads : batterie" : "Pads : percussions", "Recaler sur la grille choisie", "Reprendre une section du rythme", "Vider la boucle"};
+        new AlertDialog.Builder(this).setItems(choices, (d, w) -> {
+            if (w == 0) percussions = !percussions;
+            else if (w == 1) { remember(); useLoop(loop.quantized(GRIDS[grid])); }
+            else if (w == 2) {
+                new AlertDialog.Builder(this).setTitle("Section").setItems(Style.NAMES, (x, s) -> {
+                    Pattern p = engine.pattern(s);
+                    if (p == null) { say("Section vide"); return; }
+                    remember();
+                    studioBpm = engine.bpm;
+                    if (studioOn) preview.bpm = studioBpm;
+                    useLoop(p.resized(p.length / p.barTicks));
+                    refreshPage();
+                }).show();
+                return;
+            } else { remember(); useLoop(new Pattern(loop.barTicks, loop.length / loop.barTicks)); }
+            refreshPage();
+        }).show();
+    }
+
+    /** Range la boucle dans une section du rythme chargé, ou dans un nouveau rythme. */
+    private void keepLoop() {
+        if (loop.isEmpty()) { say("La boucle est vide"); return; }
+        String[] choices = new String[Style.COUNT + 1];
+        choices[0] = "Nouveau rythme";
+        for (int i = 0; i < Style.COUNT; i++) choices[i + 1] = "Dans « " + styleName() + " » : " + Style.NAMES[i];
+        new AlertDialog.Builder(this).setTitle("Garder la boucle").setItems(choices, (d, w) -> {
+            Pattern copy = loop.resized(loop.length / loop.barTicks);
+            if (w == 0) prompt("Nom du rythme", "Mon rythme", false, name -> {
+                try {
+                    Style s = new Style();
+                    s.bpm = studioBpm;
+                    s.sections[Style.MAIN] = copy;
+                    String n = name.trim().isEmpty() ? "Mon rythme" : name.trim();
+                    String id = lib.add(Library.STYLES, n, s.toBytes());
+                    describe(id, s);
+                    freeMode();
+                    loadStyle(id);
+                    say("Rythme enregistré");
+                } catch (Exception e) { error("Enregistrement impossible", e); }
+            });
+            else {
+                engine.setPattern(w - 1, copy);
+                edited = w - 1;
+                saveStyle();
+            }
+        }).show();
     }
 
     // ---------- Réglages ----------
@@ -1354,6 +1709,7 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         saveMix();
         engine.stop();
+        stopStudio();
         stopPreview();
         ui.removeCallbacks(refresh);
         stopAudio();
@@ -1388,6 +1744,7 @@ public class MainActivity extends Activity {
             // Tampon réellement utilisé : quelques paquets, agrandi tout seul si le son manque.
             int frames = burst * (level + 1);
             track.setBufferSizeInFrames(frames);
+            bufferFrames = track.getBufferSizeInFrames();
             short[] buf = new short[2 * Math.max(96, Math.min(burst, 384))], other = new short[buf.length];
             track.play();
             int underruns = track.getUnderrunCount(), grown = 0;
