@@ -24,6 +24,15 @@ for s in live quick library kits mixer grid settings drawer; do
   adb exec-out screencap -p > out/$s.png
 done
 
+# Étiquettes réutilisables, puis écoute d'un rythme et d'un kit depuis la liste.
+for s in labels library kits; do
+  adb shell am force-stop mg.onemanband
+  adb shell am start -W -n mg.onemanband/.MainActivity --es screen $s
+  sleep 5
+  if [ $s != labels ]; then adb shell input tap 60 592; sleep 3; fi
+  adb exec-out screencap -p > out/$s-essai.png
+done
+
 # Touches au hasard pour débusquer les plantages.
 adb shell am force-stop mg.onemanband
 adb shell am start -W -n mg.onemanband/.MainActivity

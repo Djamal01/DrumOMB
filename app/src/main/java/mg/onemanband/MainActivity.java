@@ -200,6 +200,8 @@ public class MainActivity extends Activity {
         if ("live".equals(screen) || "quick".equals(screen)) showLive(); else showNav();
         if ("drawer".equals(screen)) openDrawer();
         if ("quick".equals(screen)) openQuick();
+        if ("labels".equals(screen) && !lib.list(Library.STYLES, "").isEmpty())
+            labelDialog(Library.STYLES, new ArrayList<>(Arrays.asList(lib.list(Library.STYLES, "").get(0).id)));
         if (getIntent().getBooleanExtra("play", false)) engine.start(false);
     }
 
@@ -633,6 +635,7 @@ public class MainActivity extends Activity {
         String name = page == SETLISTS ? "Setlists" : page == MAPPINGS ? "Mappings" : page == SETTINGS ? "Réglages"
             : lib.meta(Library.SETS, setId).getProperty("name", "Setlist");
         LinearLayout line = fixed(top, 46);
+        line.setPadding(dp(8), 0, 0, 0);
         line.addView(key("", () -> go(page == ONE_SET ? SETLISTS : RHYTHMS)).icon(Ui.BACK), new LinearLayout.LayoutParams(dp(52), -1));
         TextView t = label(line, name, 20, Ui.INK);
         t.setPadding(dp(10), dp(8), 0, 0);
@@ -658,7 +661,7 @@ public class MainActivity extends Activity {
             for (int i = 0; i < all.length; i++) all[i] = Kit.noteName(35 + i);
             new AlertDialog.Builder(this).setTitle("Instrument").setItems(all, (d, w) -> { extraNotes.add(35 + w); refreshPage(); }).show();
         }).icon(Ui.PLUS), .8f);
-        cell(tools, key("", this::saveStyle).icon(Ui.SAVE), .8f);
+        cell(tools, key("Garder", this::saveStyle).size(13), 1f);
         label(list, "Toucher : ajouter ou enlever. Maintenir : force de frappe.", 12, Ui.SOFT).setPadding(dp(8), dp(4), 0, dp(4));
         TreeSet<Integer> rows = section == null ? new TreeSet<>() : section.notes();
         rows.addAll(extraNotes);
@@ -710,7 +713,8 @@ public class MainActivity extends Activity {
         LinearLayout box = column();
         box.setBackground(new Ui.Strip(this, master));
         box.setPadding(dp(5), dp(4), dp(5), dp(16));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(82), -1);
+        int width = wide ? 82 : Math.max(64, Math.min(96, (getResources().getConfiguration().screenWidthDp - 8) / 4 - 6));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(width), -1);
         lp.setMargins(dp(3), 0, dp(3), 0);
         parent.addView(box, lp);
 
