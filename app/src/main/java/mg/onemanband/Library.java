@@ -16,7 +16,10 @@ public final class Library {
     public static final class Item {
         public String id, name, tags;
         public boolean favorite;
+        public Properties meta;
     }
+
+    private final Map<String, List<Item>> cache = new HashMap<>();
 
     public Library(File root) {
         this.root = root;
@@ -61,7 +64,7 @@ public final class Library {
     }
 
     public Properties meta(String dir, String id) { return props(metaFile(dir, id)); }
-    public void saveMeta(String dir, String id, Properties p) throws IOException { write(metaFile(dir, id), p); }
+    public void saveMeta(String dir, String id, Properties p) throws IOException { cache.remove(dir); write(metaFile(dir, id), p); }
 
     public String add(String dir, String name, byte[] bytes) throws IOException {
         String id = newId();
@@ -72,26 +75,37 @@ public final class Library {
         return id;
     }
 
-    public void delete(String dir, String id) { data(dir, id).delete(); metaFile(dir, id).delete(); }
+    public void delete(String dir, String id) { cache.remove(dir); data(dir, id).delete(); metaFile(dir, id).delete(); }
 
-    /** Favoris d'abord, puis par nom. La recherche porte sur le nom et les tags. */
-    public List<Item> list(String dir, String query) {
-        List<Item> out = new ArrayList<>();
-        String q = query.toLowerCase(Locale.ROOT).trim();
+    private List<Item> all(String dir) {
+        List<Item> out = cache.get(dir);
+        if (out != null) return out;
+        out = new ArrayList<>();
         String[] files = new File(root, dir).list();
         if (files != null) for (String f : files) {
             if (!f.endsWith(".meta")) continue;
             Item i = new Item();
             i.id = f.substring(0, f.length() - 5);
-            Properties p = meta(dir, i.id);
-            i.name = p.getProperty("name", i.id);
-            i.tags = p.getProperty("tags", "");
-            i.favorite = "true".equals(p.getProperty("favorite"));
-            if (data(dir, i.id).exists() && (i.name + " " + i.tags).toLowerCase(Locale.ROOT).contains(q)) out.add(i);
+            i.meta = meta(dir, i.id);
+            i.name = i.meta.getProperty("name", i.id);
+            i.tags = (i.meta.getProperty("genre", i.meta.getProperty("tags", "")) + " " + i.meta.getProperty("mood", "")).trim();
+            i.favorite = "true".equals(i.meta.getProperty("favorite"));
+            if (data(dir, i.id).exists()) out.add(i);
         }
         out.sort((a, b) -> a.favorite != b.favorite ? (a.favorite ? -1 : 1) : a.name.compareToIgnoreCase(b.name));
+        cache.put(dir, out);
         return out;
     }
+
+    /** Favoris d'abord, puis par nom. La recherche porte sur le nom et les étiquettes. */
+    public List<Item> list(String dir, String query) {
+        String q = query.toLowerCase(Locale.ROOT).trim();
+        List<Item> out = new ArrayList<>();
+        for (Item i : all(dir)) if ((i.name + " " + i.tags).toLowerCase(Locale.ROOT).contains(q)) out.add(i);
+        return out;
+    }
+
+    public void clearCache() { cache.clear(); }
 
     public void exportZip(OutputStream target) throws IOException {
         try (ZipOutputStream zip = new ZipOutputStream(target)) {
@@ -132,7 +146,7 @@ public final class Library {
                 write(f, bytes);
                 names.add(n);
             }
-            if (!marker) throw new IOException("Ce n'est pas une sauvegarde Drum OMB");
+            if (!marker) throw new IOException("Ce n'est pas une sauvegarde RAONA");
             int done = 0;
             Set<String> existing = new HashSet<>();
             for (String n : names) if (new File(root, n).exists()) existing.add(n);
@@ -143,6 +157,7 @@ public final class Library {
                 if (!new File(tmp, n).renameTo(to)) throw new IOException("Installation impossible");
                 if (n.endsWith(".dat")) done++;
             }
+            cache.clear();
             return done;
         } finally {
             for (String n : names) new File(tmp, n).delete();

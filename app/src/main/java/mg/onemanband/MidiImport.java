@@ -37,6 +37,7 @@ public final class MidiImport {
         List<Object[]> markers = new ArrayList<>();
         Style out = new Style();
         int num = 4, den = 4;
+        boolean tempoSet = false;
         long last = 0;
         for (int tr = 0; tr < tracks && data.length - r.p >= 8; tr++) {
             r.end = data.length;
@@ -54,7 +55,7 @@ public final class MidiImport {
                     if (type == 6) markers.add(new Object[]{tick, new String(data, start, n, "ISO-8859-1").trim()});
                     if (type == 0x51 && n == 3) {
                         int us = (data[start] & 255) << 16 | (data[start + 1] & 255) << 8 | data[start + 2] & 255;
-                        if (us > 0) out.bpm = Math.max(30, Math.min(300, Math.round(60_000_000f / us)));
+                        if (us > 0 && !tempoSet && (tempoSet = true)) out.bpm = Math.max(30, Math.min(300, Math.round(60_000_000f / us)));
                     }
                     if (type == 0x58 && n >= 2) {
                         int a = data[start] & 255, e = data[start + 1] & 255;

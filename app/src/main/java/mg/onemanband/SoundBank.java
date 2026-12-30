@@ -63,6 +63,9 @@ public final class SoundBank {
         return true;
     }
 
+    /** Échantillons en mémoire. */
+    public int size() { return total; }
+
     public int loaded() {
         int n = 0;
         for (List<Layer> l : notes) if (!l.isEmpty()) n++;

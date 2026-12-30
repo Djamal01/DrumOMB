@@ -3,10 +3,30 @@ adb shell wm size 720x1440
 adb shell wm density 320
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb install -r out/DrumOMB.apk
-for s in live library grid mixer settings; do
+
+# Quelques rythmes d'exemple (vides) pour voir la liste et les étiquettes.
+printf 'DST1\000\000\000\170' > /tmp/s.dat
+head -c 40 /dev/zero >> /tmp/s.dat
+adb push /tmp/s.dat /data/local/tmp/s.dat
+for r in "aaa111|Salegy Mahafaly|120|6/8|Salegy|Festif" "bbb222|Slow rock|72|4/4|Rock|Calme" "ccc333|Afindrafindrao|136|6/8|Traditionnel|Festif"; do
+  IFS='|' read -r id name bpm sig genre mood <<< "$r"
+  printf 'name=%s\nbpm=%s\nsig=%s\ngenre=%s\nmood=%s\n' "$name" "$bpm" "$sig" "$genre" "$mood" > /tmp/m.meta
+  adb push /tmp/m.meta /data/local/tmp/m.meta
+  adb shell "run-as mg.onemanband mkdir -p files/styles"
+  adb shell "run-as mg.onemanband cp /data/local/tmp/s.dat files/styles/$id.dat"
+  adb shell "run-as mg.onemanband cp /data/local/tmp/m.meta files/styles/$id.meta"
+done
+
+for s in live quick library kits mixer grid settings drawer; do
   adb shell am force-stop mg.onemanband
   adb shell am start -W -n mg.onemanband/.MainActivity --es screen $s --ez play true
   sleep 6
   adb exec-out screencap -p > out/$s.png
 done
+
+# Touches au hasard pour débusquer les plantages.
+adb shell am force-stop mg.onemanband
+adb shell am start -W -n mg.onemanband/.MainActivity
+sleep 4
+adb shell monkey -p mg.onemanband -s 7 --throttle 60 --pct-touch 85 --pct-motion 15 1500 > out/monkey.log 2>&1
 adb logcat -d -b crash > out/crash.log

@@ -13,6 +13,8 @@ public final class Engine {
     private float limit = 1, peak;
     /** Résonance des sons hors cymbales : 0 longue, 1 normale, 2 courte. */
     public int tail = 1;
+    /** Son du métronome : -1 = bip, sinon note de batterie du kit. */
+    public int clickNote = -1;
     private int nextVoice;
     private SoundBank bank;
 
@@ -68,6 +70,11 @@ public final class Engine {
         playing = false; ending = false; pending = -1; song = null;
         style = s; bpm = s.bpm; main = 0; section = Style.MAIN;
     }
+
+    public synchronized boolean available(int i) { return usable(i); }
+
+    /** Fait entendre le son du métronome. */
+    public synchronized void testClick() { trigger(Kit.CHANNELS, 110, 0); }
 
     public synchronized Pattern pattern(int i) { return style.sections[i]; }
 
@@ -240,7 +247,8 @@ public final class Engine {
         int slot = -1;
         for (int i = 0; i < VOICES && slot < 0; i++) if (voice[i] == null) slot = i;
         if (slot < 0) { slot = nextVoice; nextVoice = (nextVoice + 1) % VOICES; }
-        voice[slot] = ch == Kit.CHANNELS ? bank.clickSound : bank.sound(ch, note, velocity);
+        voice[slot] = ch != Kit.CHANNELS ? bank.sound(ch, note, velocity)
+            : clickNote < 0 ? bank.clickSound : bank.sound(Kit.channelFor(clickNote), clickNote, velocity);
         voicePos[slot] = 0; voiceCh[slot] = ch; voiceNote[slot] = note; released[slot] = false; voiceEnv[slot] = 1;
         float v = velocity / 127f;
         voiceGain[slot] = (ch == Kit.CHANNELS || dynamics == 1 ? v : dynamics == 0 ? .8f : (float) Math.pow(v, 1.8)) * .42f;
@@ -249,9 +257,9 @@ public final class Engine {
 
     /** Copie puis fait retomber les niveaux d'affichage ; la dernière case est la sortie générale. */
     public synchronized void levels(float[] out) {
-        for (int c = 0; c < Kit.CHANNELS; c++) { out[c] = level[c]; level[c] *= .78f; }
+        for (int c = 0; c < Kit.CHANNELS; c++) { out[c] = level[c]; level[c] *= .87f; }
         out[Kit.CHANNELS] = Math.min(1, peak);
-        peak *= .7f;
+        peak *= .82f;
     }
 
     private boolean audible(int ch) {

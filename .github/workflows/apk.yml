@@ -59,4 +59,4 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk DrumOMB.apk
-          gh release create "build-${{ github.run_number }}" DrumOMB.apk --title "Drum OMB build ${{ github.run_number }}" --notes "APK à installer : DrumOMB.apk" --latest
+          gh release create "build-${{ github.run_number }}" DrumOMB.apk --title "RAONA build ${{ github.run_number }}" --notes "APK à installer : DrumOMB.apk" --latest

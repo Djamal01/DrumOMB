@@ -21,10 +21,12 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -34,35 +36,59 @@ import android.widget.Toast;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private static final int PICK_STYLES = 1, PICK_SF2 = 2, PICK_WAVS = 3, PICK_MAP = 4, PICK_PACK = 5, SAVE_PACK = 6, ASK_BT = 7;
     private static final String[] ACTIONS = {"Start/Stop", "Suivant", "Précédent", "Fill", "Tap", "Break", "Ending", "Var A", "Var B", "Var C", "Var D", "Intro"};
     private static final String[] SHORT = {"KICK","SNARE","RIM","HH","HH OUV.","TOM B.","TOM H.","CRASH","RIDE","TAMB.","CLOCHE","CONGA","TIMB.","BOIS","PERC","SPEC."};
-    private static final String[] TABS = {"Bibliothèque", "Grille", "Mixeur", "Réglages"};
+    // Une couleur par famille d'instruments, pour repérer les tranches.
+    private static final int[] FAMILY = {0xFFD9364C, 0xFFE8742C, 0xFFE8742C, 0xFFB98A00, 0xFFB98A00, 0xFF0E9C6B, 0xFF0E9C6B, 0xFF0867BE,
+        0xFF0867BE, 0xFF7A4FC0, 0xFF7A4FC0, 0xFF9C4A8F, 0xFF9C4A8F, 0xFF7C6248, 0xFF56748F, 0xFF56748F};
+    private static final int RHYTHMS = 0, KITS = 1, SONGS = 2, MIXER = 3, GRID = 4, SETLISTS = 5, MAPPINGS = 6, SETTINGS = 7, ONE_SET = 8;
+    private static final String[] TABS = {"Rythmes", "Kits", "Chansons", "Mixeur", "Grille"};
+    private static final int[] TAB_ICONS = {Ui.LIST, Ui.DRUM, Ui.SONG, Ui.FADERS, Ui.GRID};
+    private static final int[] CLICKS = {-1, 42, 37, 53, 76, 56, 75};
+    private static final String[] CLICK_NAMES = {"Bip", "Charley", "Rim", "Cloche", "Bois", "Cowbell", "Claves"};
+    private static final String[] TEMPOS = {"Lent", "Moyen", "Rapide"};
 
-    private Engine engine;
+    private Engine engine, preview;
     private Library lib;
     private SharedPreferences prefs;
     private MidiPedal pedal;
     private volatile boolean running;
     private Thread audio;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private int rate = 48000;
+    private final ExecutorService loader = Executors.newSingleThreadExecutor();
+    private final LinkedHashMap<String, SoundBank> banks = new LinkedHashMap<>(8, .75f, true);
+    private int rate = 48000, burst = 256;
 
-    private Ui.Display display;
+    private Ui.Root root;
+    private View overlay;
+    private FrameLayout body;
+    private ScrollView bodyScroll;
+    private Ui.Tabs tabs;
+    private Ui.Lcd lcd;
     private Ui.Knob tempoKnob;
-    private Ui.Pad playPad, tempoPad;
-    private final Ui.Pad[] pads = new Ui.Pad[Style.COUNT];
+    private Ui.Key playKey, tempoKey;
+    private Ui.Foot startFoot;
+    private final Ui.Key[] pads = new Ui.Key[Style.COUNT], fillPads = new Ui.Key[4];
     private final Ui.Fader[] faders = new Ui.Fader[Kit.CHANNELS + 1];
+    private final Ui.Key[] plates = new Ui.Key[Kit.CHANNELS];
     private final float[] levels = new float[Kit.CHANNELS + 1];
-    private boolean onLive, locked, mapEnabled;
-    private int edited = Style.MAIN, barShown, learning = -1, tab;
-    private String styleId = "", kitId = "", mapId = "", folder = Library.STYLES, query = "", category = "Tous";
-    private final java.util.TreeSet<Integer> extraNotes = new java.util.TreeSet<>();
+    private boolean onLive, locked, mapEnabled, kitReady, startedNow;
+    private int edited = Style.MAIN, barShown, learning = -1, page, shownPage = -1, facet;
+    private String styleId = "", kitId = "", mapId = "", wantedKit = "", query = "", value = "", setId = "", previewKey, lcdSeen = "";
+    private final TreeSet<Integer> extraNotes = new TreeSet<>();
     private Song song;
     private String songId = "";
     private final List<Long> taps = new ArrayList<>();
@@ -70,30 +96,71 @@ public class MainActivity extends Activity {
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             update();
-            ui.postDelayed(this, 60);
+            ui.postDelayed(this, 33);
         }
     };
 
+    /** Rafraîchit uniquement ce qui a changé. */
     private void update() {
         int playing = engine.current(), queued = engine.queued(), beat = engine.beat();
         boolean blink = SystemClock.elapsedRealtime() / 220 % 2 == 0, run = engine.isPlaying();
         engine.levels(levels);
-        for (int i = 0; i < pads.length; i++) {
-            if (pads[i] == null) continue;
-            if (i == playing) pads[i].colors(Ui.GREEN, Ui.WHITE).led(Ui.WHITE);
-            else if (i == queued) pads[i].colors(blink ? Ui.FLASH : Ui.WHITE, Ui.INK).led(Ui.FLASH);
-            else pads[i].colors(Ui.WHITE, Ui.INK).led(Ui.LINE);
-        }
-        if (playPad != null) playPad.icon(run ? Ui.STOP : Ui.PLAY).text(run ? "MAINTENIR" : "START").colors(run ? Ui.RED : Ui.SKY, Ui.WHITE);
+        for (int i = 0; i < pads.length; i++) if (pads[i] != null) paint(pads[i], engine.available(i), i == playing, i == queued, blink);
+        for (int i = 0; i < 4; i++) if (fillPads[i] != null)
+            paint(fillPads[i], engine.available(Style.FILL + i) && engine.available(Style.MAIN + i), playing == Style.FILL + i, false, blink);
+        if (playKey != null) playKey.icon(run ? Ui.STOP : Ui.PLAY).colors(run ? Ui.RED : Ui.SKY, Ui.WHITE);
+        if (startFoot != null) startFoot.show(run ? "MAINTENIR POUR STOP" : "START", run ? Ui.STOP : Ui.PLAY, run ? (beat == 0 ? Ui.FLASH : Ui.GREEN) : 0);
         if (tempoKnob != null) tempoKnob.set(engine.bpm);
-        if (tempoPad != null) tempoPad.text(engine.bpm + " BPM");
-        if (display != null) {
-            String state = engine.status().split(" {2}\\|")[0];
-            String info = kitName() + (song == null ? "" : "  -  " + song.key + " " + song.notes);
-            int fb = engine.bank().fallbacks;
-            display.show(engine.bpm, state, info + (fb > 0 ? "  -  repli " + fb : ""), run ? "Mesure " + engine.bar() : "Prêt", beat, engine.beats(), levels);
-        }
+        if (tempoKey != null) tempoKey.text(engine.bpm + " BPM");
+        if (lcd != null) updateLcd(playing, queued, beat, run);
         for (int c = 0; c < faders.length; c++) if (faders[c] != null) faders[c].level(levels[c]);
+        for (int c = 0; c < plates.length; c++) if (plates[c] != null) plates[c].led(levels[c] > .25f ? Ui.WHITE : 0x55000000);
+    }
+
+    private void paint(Ui.Key k, boolean available, boolean playing, boolean queued, boolean blink) {
+        k.available(available);
+        if (playing) k.colors(Ui.GREEN, Ui.WHITE).led(Ui.WHITE);
+        else if (queued) k.colors(blink ? Ui.FLASH : Ui.ALU, Ui.INK).led(Ui.FLASH);
+        else k.colors(Ui.ALU, Ui.INK).led(Ui.LINE);
+    }
+
+    private void updateLcd(int playing, int queued, int beat, boolean run) {
+        Ui.Info i = lcd.info;
+        Style s = engine.style();
+        i.name = song != null ? song.name : styleName();
+        i.signature = signature(s);
+        i.kit = kitName();
+        String status = engine.status();
+        i.state = status.split(" {2}[|>]")[0];
+        i.next = queued >= 0 && queued != playing ? "Ensuite : " + Style.NAMES[queued] : "";
+        i.bar = run ? "Mesure " + engine.bar() : "Prêt";
+        List<String> extra = new ArrayList<>();
+        int cut = status.indexOf('|');
+        if (cut >= 0) extra.add(status.substring(cut + 1).trim().split(" {2}")[0]);
+        if (song != null && !song.key.isEmpty()) extra.add(song.key);
+        if (song == null) {
+            extra.add(engine.autoFill ? "Auto-fill" : "Fill manuel");
+            extra.add(engine.countInBars == 0 ? "sans décompte" : "décompte " + engine.countInBars);
+        } else if (!song.notes.isEmpty()) extra.add(song.notes);
+        if (engine.bank().fallbacks > 0) extra.add("sons de repli");
+        i.extra = String.join("  ·  ", extra);
+        i.bpm = engine.bpm;
+        i.origin = s.bpm;
+        i.beat = beat;
+        i.beats = engine.beats();
+        i.current = playing;
+        for (int n = 0; n < Style.COUNT; n++) i.has[n] = engine.available(n);
+        StringBuilder seen = new StringBuilder(i.name + i.signature + i.kit + i.state + i.next + i.bar + i.extra)
+            .append(i.bpm).append(' ').append(i.origin).append(' ').append(beat).append(' ').append(playing);
+        for (int c = 0; c < Kit.CHANNELS; c++) { i.levels[c] = levels[c]; seen.append((int) (levels[c] * 6)); }
+        if (!seen.toString().equals(lcdSeen)) { lcdSeen = seen.toString(); lcd.invalidate(); }
+    }
+
+    private String signature(Style s) {
+        Pattern p = s.sections[Style.MAIN];
+        if (p == null) return "";
+        boolean simple = p.barTicks % Pattern.PPQ == 0 && p.barTicks != Pattern.PPQ * 3;
+        return simple ? p.barTicks / Pattern.PPQ + "/4" : p.barTicks / (Pattern.PPQ / 2) + "/8";
     }
 
     @Override protected void onCreate(Bundle b) {
@@ -102,11 +169,17 @@ public class MainActivity extends Activity {
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         int r = AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC);
         if (r > 0) rate = r;
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        burst = Math.max(64, Math.min(2048, number(am.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER), 256)));
         engine = new Engine(rate);
+        preview = new Engine(rate);
+        preview.countInBars = 0;
+        preview.autoFill = false;
         lib = new Library(getFilesDir());
         prefs = getSharedPreferences("omb", MODE_PRIVATE);
         engine.autoFill = prefs.getBoolean("autoFill", true);
         engine.click = prefs.getBoolean("click", false);
+        engine.clickNote = prefs.getInt("clickNote", -1);
         engine.splitClick = prefs.getBoolean("split", false);
         engine.crashOnBreak = prefs.getBoolean("crash", true);
         engine.countInBars = prefs.getInt("countIn", 1);
@@ -115,17 +188,18 @@ public class MainActivity extends Activity {
         engine.tail = prefs.getInt("tail", 1);
         engine.master = prefs.getInt("master", 100) / 100f;
         mapEnabled = prefs.getBoolean("mapping", true);
+        mapId = prefs.getString("map", "");
         loadStyle(prefs.getString("style", ""));
+        applyMap();
         loadKit(prefs.getString("kit", ""));
-        loadMap(prefs.getString("map", ""));
         pedal = new MidiPedal(this, this::onControl);
         // "screen" sert aux captures automatiques.
         String screen = getIntent().getStringExtra("screen");
-        if ("live".equals(screen)) showLive();
-        else {
-            if (screen != null) tab = "grid".equals(screen) ? 1 : "mixer".equals(screen) ? 2 : "settings".equals(screen) ? 3 : 0;
-            showNav();
-        }
+        List<String> names = Arrays.asList("library", "kits", "songs", "mixer", "grid", "setlists", "mappings", "settings");
+        page = Math.max(0, names.indexOf(screen));
+        if ("live".equals(screen) || "quick".equals(screen)) showLive(); else showNav();
+        if ("drawer".equals(screen)) openDrawer();
+        if ("quick".equals(screen)) openQuick();
         if (getIntent().getBooleanExtra("play", false)) engine.start(false);
     }
 
@@ -139,39 +213,68 @@ public class MainActivity extends Activity {
             | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
     }
 
-    @Override protected void onDestroy() { pedal.close(); super.onDestroy(); }
+    @Override protected void onDestroy() { pedal.close(); loader.shutdownNow(); super.onDestroy(); }
 
     // ---------- Chargement ----------
 
+    private Style readStyle(String id) throws java.io.IOException {
+        return id.isEmpty() ? Style.demo() : Style.fromBytes(lib.read(Library.STYLES, id));
+    }
+
     private void loadStyle(String id) {
         styleId = "";
-        if (id.isEmpty()) { engine.setStyle(Style.demo()); return; }
-        try { engine.setStyle(Style.fromBytes(lib.read(Library.STYLES, id))); styleId = id; prefs.edit().putString("style", id).apply(); }
+        if (id.isEmpty()) { engine.setStyle(Style.demo()); prefs.edit().remove("style").apply(); return; }
+        try { engine.setStyle(readStyle(id)); styleId = id; prefs.edit().putString("style", id).apply(); }
         catch (Exception e) { engine.setStyle(Style.demo()); error("Style illisible, démo chargée", e); }
     }
 
+    private interface BankReady { void ready(SoundBank b); }
+
+    /** Les kits sont décodés en arrière-plan puis gardés en mémoire. */
+    private void withBank(String id, BankReady then) {
+        SoundBank cached = banks.get(id);
+        if (cached != null) { then.ready(cached); return; }
+        if (id.isEmpty()) { SoundBank b = new SoundBank(rate); banks.put(id, b); then.ready(b); return; }
+        loader.execute(() -> {
+            try {
+                SoundBank b = WavKit.load(lib.read(Library.KITS, id), rate);
+                ui.post(() -> { keep(id, b); then.ready(b); });
+            } catch (Throwable e) {
+                ui.post(() -> { banks.clear(); previewKey = null; error("Kit illisible ou trop gros", e); });
+            }
+        });
+    }
+
+    private void keep(String id, SoundBank bank) {
+        banks.put(id, bank);
+        long total = 0;
+        for (SoundBank b : banks.values()) total += b.size();
+        java.util.Iterator<SoundBank> old = banks.values().iterator();
+        while (total > SoundBank.MAX_SAMPLES + SoundBank.MAX_SAMPLES / 4 && banks.size() > 1) { total -= old.next().size(); old.remove(); }
+    }
+
     private void loadKit(String id) {
-        engine.resetMix();
-        kitId = "";
-        if (id.isEmpty()) readMix(null);
-        try {
-            SoundBank bank = id.isEmpty() ? new SoundBank(rate) : WavKit.load(lib.read(Library.KITS, id), rate);
+        wantedKit = id;
+        if (!id.isEmpty() && !lib.data(Library.KITS, id).exists()) { loadKit(""); return; }
+        withBank(id, bank -> {
+            if (!id.equals(wantedKit)) return;
+            if (kitReady) saveMix();
+            engine.resetMix();
             engine.setBank(bank);
             kitId = id;
+            kitReady = true;
             prefs.edit().putString("kit", id).apply();
-            if (!id.isEmpty()) readMix(lib.meta(Library.KITS, id));
-        } catch (Throwable e) {
-            engine.setBank(new SoundBank(rate));
-            error("Kit illisible ou trop gros, kit intégré utilisé", e);
-        }
-        applyMap();
+            readMix(id.isEmpty() ? null : lib.meta(Library.KITS, id));
+            applyMap();
+            if (body != null && !onLive && (page == KITS || page == MIXER)) refreshPage();
+        });
     }
 
     private void loadMap(String id) { mapId = id; prefs.edit().putString("map", id).apply(); applyMap(); }
 
     private void applyMap() {
         DrumMap m = null;
-        if (mapEnabled && !mapId.isEmpty()) {
+        if (mapEnabled && !mapId.isEmpty() && lib.data(Library.MAPS, mapId).exists()) {
             try { m = DrumMap.parse(new String(lib.read(Library.MAPS, mapId), "UTF-8")); }
             catch (Exception e) { say("Mapping illisible : ignoré"); }
         }
@@ -181,6 +284,7 @@ public class MainActivity extends Activity {
     private void loadSong(String id) {
         try {
             Song s = Song.load(lib.props(lib.data(Library.SONGS, id)));
+            stopPreview();
             loadStyle(s.style);
             loadKit(s.kit);
             loadMap(s.map);
@@ -193,7 +297,47 @@ public class MainActivity extends Activity {
 
     private void freeMode() { song = null; songId = ""; engine.setSong(null); }
 
-    // ---------- Mode Live ----------
+    // ---------- Écoute d'un rythme ou d'un kit ----------
+
+    private void stopPreview() {
+        if (previewKey == null) return;
+        previewKey = null;
+        preview.stop();
+        if (body != null && !onLive && (page == RHYTHMS || page == KITS)) refreshPage();
+    }
+
+    private void listen(String dir, String id) {
+        String key = dir + ":" + id;
+        if (key.equals(previewKey)) { stopPreview(); return; }
+        preview.stop();
+        engine.stop();
+        previewKey = key;
+        try {
+            if (dir.equals(Library.STYLES)) play(key, readStyle(id), engine.bank());
+            else {
+                Style base = Style.demo();
+                withBank(id, bank -> play(key, base, bank));
+            }
+        } catch (Exception e) { previewKey = null; error("Écoute impossible", e); }
+        refreshPage();
+    }
+
+    private void play(String key, Style style, SoundBank bank) {
+        if (!key.equals(previewKey)) return;
+        preview.setBank(bank);
+        preview.setStyle(style);
+        preview.master = engine.master;
+        preview.tail = engine.tail;
+        preview.dynamics = engine.dynamics;
+        preview.resetMix();
+        for (int i = Style.MAIN; i < Style.COUNT; i++) if (preview.available(i)) {
+            if (i < Style.FILL) preview.selectMain(i - Style.MAIN);
+            break;
+        }
+        preview.start(false);
+    }
+
+    // ---------- Squelette ----------
 
     private boolean landscape() { return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE; }
 
@@ -202,135 +346,296 @@ public class MainActivity extends Activity {
         if (onLive) showLive(); else showNav();
     }
 
+    private void forgetViews() {
+        lcd = null; tempoKnob = null; playKey = null; tempoKey = null; startFoot = null; overlay = null;
+        body = null; bodyScroll = null; tabs = null; lcdSeen = "";
+        Arrays.fill(pads, null);
+        Arrays.fill(fillPads, null);
+        Arrays.fill(faders, null);
+        Arrays.fill(plates, null);
+    }
+
+    // ---------- Mode Live ----------
+
     private void showLive() {
+        stopPreview();
         onLive = true;
-        LinearLayout root = screen();
-        LinearLayout head = fixed(root, 52);
-        cell(head, pad("", x -> { if (!locked) showNav(); else say("Écran verrouillé"); }).icon(Ui.MENU), 1);
-        Ui.Pad title = pad(song != null ? song.name : styleName(), x -> { if (!locked) { tab = 0; showNav(); } });
-        title.colors(Ui.WHITE, Ui.DEEP);
-        cell(head, title, 4.5f);
-        Ui.Pad lock = pad("", null).icon(locked ? Ui.LOCK : Ui.UNLOCK);
-        lock.colors(locked ? Ui.FLASH : Ui.WHITE, Ui.INK);
+        forgetViews();
+        root = new Ui.Root(this, () -> { if (!locked) showNav(); }, () -> { if (!locked) openQuick(); });
+        LinearLayout screen = column();
+        screen.setBackground(new Ui.Plate(this, true, true));
+        screen.setPadding(dp(10), dp(24), dp(10), dp(24));
+        root.addView(screen);
+
+        LinearLayout head = fixed(screen, 48);
+        head.addView(key("", () -> { if (locked) say("Écran verrouillé"); else showNav(); }).icon(Ui.BACK), new LinearLayout.LayoutParams(dp(52), -1));
+        head.setPadding(dp(16), 0, dp(16), 0);
+        Ui.Brand brand = new Ui.Brand(this, Ui.WHITE);
+        brand.setOnClickListener(x -> { if (!locked) openQuick(); });
+        cell(head, brand, 1);
+        Ui.Key lock = key("", null).icon(locked ? Ui.LOCK : Ui.UNLOCK);
+        lock.colors(locked ? Ui.FLASH : Ui.ALU, Ui.INK);
         lock.setOnLongClickListener(x -> {
             locked = !locked;
-            lock.icon(locked ? Ui.LOCK : Ui.UNLOCK).colors(locked ? Ui.FLASH : Ui.WHITE, Ui.INK);
+            lock.icon(locked ? Ui.LOCK : Ui.UNLOCK).colors(locked ? Ui.FLASH : Ui.ALU, Ui.INK);
             say(locked ? "Verrouillé" : "Déverrouillé");
             return true;
         });
-        cell(head, lock, 1);
+        lock.on(() -> say("Maintenez pour " + (locked ? "déverrouiller" : "verrouiller")));
+        head.addView(lock, new LinearLayout.LayoutParams(dp(52), -1));
 
         LinearLayout upper = column(), lower = column();
         if (landscape()) {
-            LinearLayout sides = weighted(root, 1);
+            LinearLayout sides = weighted(screen, 1);
             sides.addView(upper, new LinearLayout.LayoutParams(0, -1, 1));
             sides.addView(lower, new LinearLayout.LayoutParams(0, -1, 1.2f));
         } else {
-            root.addView(upper, new LinearLayout.LayoutParams(-1, 0, 4f));
-            root.addView(lower, new LinearLayout.LayoutParams(-1, 0, 5f));
+            screen.addView(upper, new LinearLayout.LayoutParams(-1, 0, 4.6f));
+            screen.addView(lower, new LinearLayout.LayoutParams(-1, 0, 5f));
         }
-        display = new Ui.Display(this);
-        display.setOnClickListener(x -> { if (!locked) askBpm(); });
-        upper.addView(display, new LinearLayout.LayoutParams(-1, 0, 1.6f));
+        lcd = new Ui.Lcd(this);
+        lcd.setOnClickListener(x -> { if (!locked) askBpm(); });
+        lcd.setOnLongClickListener(x -> { if (!locked) originalTempo(); return true; });
+        LinearLayout.LayoutParams screenSize = new LinearLayout.LayoutParams(-1, 0, 2.7f);
+        screenSize.setMargins(dp(2), dp(6), dp(2), dp(4));
+        upper.addView(lcd, screenSize);
         LinearLayout knobs = weighted(upper, 1);
-        tempoKnob = new Ui.Knob(this, "TEMPO", 30, 300, engine.bpm, v -> { if (!locked) setBpm(v); });
+        tempoKnob = new Ui.Knob(this, "TEMPO", 30, 300, engine.bpm, Ui.WHITE, v -> { if (!locked) setBpm(v); });
         cell(knobs, tempoKnob, 1);
-        LinearLayout middle = column();
-        cell(knobs, middle, 1.3f);
-        LinearLayout tapRow = weighted(middle, 1), steps = weighted(middle, 1);
-        cell(tapRow, pad("TAP TEMPO", x -> act(4)), 1);
-        cell(steps, pad("-1", x -> setBpm(engine.bpm - 1)).size(20), 1);
-        cell(steps, pad("+1", x -> setBpm(engine.bpm + 1)).size(20), 1);
-        cell(knobs, new Ui.Knob(this, "VOLUME", 0, 150, Math.round(engine.master * 100), v -> { if (!locked) setMaster(v); }), 1);
+        cell(knobs, instant("-1", () -> setBpm(engine.bpm - 1)).size(20), .65f);
+        cell(knobs, instant("TAP", () -> act(4)).size(18), 1);
+        cell(knobs, instant("+1", () -> setBpm(engine.bpm + 1)).size(20), .65f);
+        cell(knobs, new Ui.Knob(this, "VOLUME", 0, 150, Math.round(engine.master * 100), Ui.WHITE, v -> { if (!locked) setMaster(v); }), 1);
 
-        java.util.Arrays.fill(pads, null);
-        LinearLayout vars = weighted(lower, 1.3f), fills = weighted(lower, .9f);
+        LinearLayout vars = weighted(lower, 1.35f), fills = weighted(lower, .9f);
         for (int i = 0; i < 4; i++) {
             int v = i;
             char letter = (char) ('A' + i);
-            pads[Style.MAIN + i] = pad("" + letter, x -> act(7 + v)).size(34);
+            pads[Style.MAIN + i] = instant("" + letter, () -> act(7 + v)).size(34);
             cell(vars, pads[Style.MAIN + i], 1);
-            pads[Style.FILL + i] = pad("FILL " + letter, x -> { if (!engine.fillTo(v)) say("Fill indisponible"); });
-            cell(fills, pads[Style.FILL + i], 1);
+            fillPads[i] = instant("FILL " + letter, () -> { if (!engine.fillTo(v)) say("Fill indisponible"); }).size(14);
+            cell(fills, fillPads[i], 1);
         }
-        LinearLayout extra = weighted(lower, .9f);
-        pads[Style.INTRO] = pad("INTRO", x -> act(11));
-        pads[Style.ENDING] = pad("ENDING", x -> act(6));
+        LinearLayout extra = weighted(lower, .95f);
+        pads[Style.INTRO] = instant("INTRO", () -> act(11)).size(14);
+        pads[Style.ENDING] = instant("ENDING", () -> act(6)).size(14);
         cell(extra, pads[Style.INTRO], 1);
         cell(extra, pads[Style.ENDING], 1);
-        Ui.Pad auto = toggle("AUTO FILL", engine.autoFill, v -> { engine.autoFill = v; prefs.edit().putBoolean("autoFill", v).apply(); });
-        cell(extra, auto, 1.2f);
-        Ui.Pad brk = pad("BREAK", x -> act(5)).icon(Ui.BOLT);
+        Ui.Key auto = key("AUTO", null).size(14).led(engine.autoFill ? Ui.GREEN : Ui.LINE);
+        auto.on(() -> {
+            engine.autoFill = !engine.autoFill;
+            prefs.edit().putBoolean("autoFill", engine.autoFill).apply();
+            auto.led(engine.autoFill ? Ui.GREEN : Ui.LINE);
+        });
+        cell(extra, auto, 1);
+        Ui.Key brk = instant("BREAK", () -> act(5)).icon(Ui.BOLT).size(13);
         brk.colors(Ui.FLASH, Ui.INK);
-        cell(extra, brk, 1.1f);
+        cell(extra, brk, 1);
 
-        LinearLayout feet = weighted(lower, 1.5f);
-        cell(feet, pad("PRÉC.", x -> act(2)).icon(Ui.PREV), 1);
-        cell(feet, startPad(), 1.6f);
-        cell(feet, pad("SUIV.", x -> act(1)).icon(Ui.NEXT), 1);
-        finishScreen(root);
-    }
-
-    private Ui.Pad startPad() {
-        playPad = pad("START", x -> { if (engine.isPlaying()) say("Maintenez pour arrêter"); else act(0); }).icon(Ui.PLAY);
-        playPad.setOnLongClickListener(x -> { engine.breakNow(); return true; });
-        return playPad;
+        LinearLayout feet = weighted(lower, 1.55f);
+        feet.setPadding(dp(14), dp(4), dp(14), 0);
+        cell(feet, new Ui.Foot(this, "PRÉC.", Ui.PREV, () -> act(2)), 1);
+        startFoot = new Ui.Foot(this, "START", Ui.PLAY, () -> {
+            startedNow = !engine.isPlaying();
+            if (startedNow) act(0);
+        }).hold(() -> { if (!startedNow) engine.breakNow(); });
+        cell(feet, startFoot, 1.35f);
+        cell(feet, new Ui.Foot(this, "SUIV.", Ui.NEXT, () -> act(1)), 1);
+        setContentView(root);
+        immersive();
+        update();
     }
 
     private void setMaster(int v) { engine.master = v / 100f; prefs.edit().putInt("master", v).apply(); }
+
+    private void originalTempo() {
+        setBpm(engine.style().bpm);
+        say("Tempo d'origine : " + engine.style().bpm);
+    }
+
+    // ---------- Volets ----------
+
+    private void closeOverlay() {
+        if (overlay != null) root.removeView(overlay);
+        overlay = null;
+    }
+
+    /** Voile sombre et panneau ; toucher le voile ferme. */
+    private LinearLayout sheet(boolean fromLeft) {
+        closeOverlay();
+        FrameLayout shade = new FrameLayout(this);
+        shade.setBackgroundColor(0x99001B33);
+        shade.setOnClickListener(x -> closeOverlay());
+        LinearLayout panel = column();
+        panel.setClickable(true);
+        panel.setBackground(new Ui.Plate(this, false, true));
+        panel.setPadding(dp(24), dp(24), dp(24), dp(24));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(fromLeft ? dp(290) : -1, fromLeft ? -1 : -2);
+        lp.gravity = fromLeft ? Gravity.LEFT : Gravity.TOP;
+        if (fromLeft) { scroll.setFillViewport(true); scroll.setTranslationX(-dp(290)); scroll.animate().translationX(0).setDuration(130); }
+        else { scroll.setTranslationY(-dp(200)); scroll.animate().translationY(0).setDuration(130); }
+        shade.addView(scroll, lp);
+        root.addView(shade);
+        overlay = shade;
+        return panel;
+    }
+
+    private void openDrawer() {
+        LinearLayout panel = sheet(true);
+        Ui.Brand brand = new Ui.Brand(this, Ui.INK);
+        panel.addView(brand, new LinearLayout.LayoutParams(-1, dp(56)));
+        drawerRow(panel, Ui.LIST, "Setlists", "Ordre des chansons du concert", () -> go(SETLISTS));
+        drawerRow(panel, Ui.MAP, "Mappings", "Correspondance des notes", () -> go(MAPPINGS));
+        drawerRow(panel, Ui.GEAR, "Réglages", "Son, métronome, pédalier", () -> go(SETTINGS));
+        drawerRow(panel, Ui.SAVE, "Sauvegarder", "Tout exporter en un fichier", () -> { closeOverlay(); export(); });
+        drawerRow(panel, Ui.IMPORT, "Restaurer", "Reprendre une sauvegarde", () -> { closeOverlay(); pick(PICK_PACK, false); });
+    }
+
+    private void drawerRow(LinearLayout panel, int icon, String title, String detail, Runnable action) {
+        panel.addView(new Ui.Row(this, icon, title, detail, action), new LinearLayout.LayoutParams(-1, dp(60)));
+    }
+
+    private void openQuick() {
+        LinearLayout panel = sheet(false);
+        playSettings(panel);
+    }
+
+    private void playSettings(LinearLayout panel) {
+        flag(panel, "Auto-fill au changement de variation", "autoFill", engine.autoFill, v -> engine.autoFill = v);
+        flag(panel, "Métronome pendant le jeu", "click", engine.click, v -> engine.click = v);
+        flag(panel, "Clic à gauche, batterie à droite", "split", engine.splitClick, v -> engine.splitClick = v);
+        segment(panel, "Décompte", new String[]{"Aucun", "1 mesure", "2 mesures"}, engine.countInBars, i -> {
+            engine.countInBars = i;
+            prefs.edit().putInt("countIn", i).apply();
+        });
+        int current = 0;
+        for (int i = 0; i < CLICKS.length; i++) if (CLICKS[i] == engine.clickNote) current = i;
+        heading(panel, "Son du métronome et du décompte");
+        int split = 4;
+        Ui.Segment[] rows = new Ui.Segment[2];
+        for (int r = 0; r < 2; r++) {
+            int from = r * split, to = Math.min(CLICKS.length, from + split);
+            rows[r] = new Ui.Segment(this, Arrays.copyOfRange(CLICK_NAMES, from, to), current >= from && current < to ? current - from : -1, i -> {
+                engine.clickNote = CLICKS[from + i];
+                prefs.edit().putInt("clickNote", engine.clickNote).apply();
+                engine.testClick();
+                if (onLive) openQuick(); else refreshPage();
+            });
+            panel.addView(rows[r], new LinearLayout.LayoutParams(-1, dp(46)));
+        }
+        LinearLayout vol = fixed(panel, 92);
+        cell(vol, new Ui.Knob(this, "VOLUME DU CLIC", 0, 100, Math.round(engine.clickVolume * 100), Ui.INK,
+            v -> { engine.clickVolume = v / 100f; prefs.edit().putInt("clickVol", v).apply(); }), 1);
+    }
 
     // ---------- Mode Navigation ----------
 
     private void showNav() {
         onLive = false;
-        LinearLayout root = screen();
-        LinearLayout head = fixed(root, 50);
-        TextView h = label(head, TABS[tab], 24, Ui.INK);
-        h.setPadding(dp(10), dp(8), 0, 0);
-        h.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 1));
-        Ui.Pad live = pad("LIVE", x -> { saveMix(); showLive(); }).icon(Ui.NONE);
+        forgetViews();
+        shownPage = -1;
+        boolean wide = landscape();
+        root = new Ui.Root(this, this::openDrawer, null);
+        LinearLayout screen = column();
+        screen.setBackgroundColor(Ui.WHITE);
+        root.addView(screen);
+
+        LinearLayout head = fixed(screen, wide ? 46 : 56);
+        head.setBackground(new Ui.Plate(this, false, true));
+        head.setPadding(dp(26), dp(3), dp(26), dp(3));
+        head.addView(key("", this::openDrawer).icon(Ui.MENU), new LinearLayout.LayoutParams(dp(50), -1));
+        cell(head, new Ui.Brand(this, Ui.INK), 1);
+        Ui.Key live = key("LIVE", () -> { saveMix(); showLive(); }).size(17);
         live.colors(Ui.SKY, Ui.WHITE);
-        head.addView(live, new LinearLayout.LayoutParams(dp(110), -1));
+        head.addView(live, new LinearLayout.LayoutParams(dp(68), -1));
 
-        LinearLayout body = column();
-        if (tab == 2) root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
-        else {
-            ScrollView scroll = new ScrollView(this);
-            scroll.addView(body);
-            root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        }
+        tabs = new Ui.Tabs(this, TABS, TAB_ICONS, page, this::go);
+        screen.addView(tabs, new LinearLayout.LayoutParams(-1, dp(wide ? 38 : 54)));
+        body = new FrameLayout(this);
+        screen.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        // Essai du rythme chargé
-        java.util.Arrays.fill(pads, null);
-        LinearLayout test = fixed(root, 44);
+        View edge = new View(this);
+        edge.setBackgroundColor(0xFF7F9AB0);
+        screen.addView(edge, new LinearLayout.LayoutParams(-1, dp(2)));
+        LinearLayout deck = column();
+        deck.setBackground(new Ui.Plate(this, false, true));
+        deck.setPadding(dp(24), dp(5), dp(24), dp(7));
+        screen.addView(deck);
+        LinearLayout first = fixed(deck, wide ? 46 : 48);
+        LinearLayout second = wide ? first : fixed(deck, 56);
         int[] sections = {Style.INTRO, Style.MAIN, Style.MAIN + 1, Style.MAIN + 2, Style.MAIN + 3, Style.ENDING};
         String[] names = {"IN", "A", "B", "C", "D", "END"};
         int[] actions = {11, 7, 8, 9, 10, 6};
         for (int i = 0; i < names.length; i++) {
             int a = actions[i];
-            pads[sections[i]] = pad(names[i], x -> act(a));
-            cell(test, pads[sections[i]], 1);
+            pads[sections[i]] = instant(names[i], () -> act(a)).size(15);
+            cell(first, pads[sections[i]], 1);
         }
-        cell(test, pad("FILL", x -> act(3)), 1.3f);
-        LinearLayout transport = fixed(root, 56);
-        cell(transport, pad("-", x -> setBpm(engine.bpm - 1)).size(24), 1);
-        tempoPad = pad(engine.bpm + " BPM", x -> askBpm()).size(20);
-        cell(transport, tempoPad, 2);
-        cell(transport, pad("+", x -> setBpm(engine.bpm + 1)).size(24), 1);
-        cell(transport, pad("TAP", x -> act(4)), 1.2f);
-        cell(transport, startPad(), 1.8f);
-        LinearLayout tabs = fixed(root, 46);
-        for (int i = 0; i < TABS.length; i++) {
-            int n = i;
-            Ui.Pad t = pad(TABS[i], x -> { saveMix(); tab = n; showNav(); }).size(13);
-            t.colors(tab == i ? Ui.DEEP : Ui.WHITE, tab == i ? Ui.WHITE : Ui.SOFT);
-            cell(tabs, t, 1);
+        cell(first, instant("FILL", () -> act(3)).size(13), 1.1f);
+        cell(second, instant("-", () -> setBpm(engine.bpm - 1)).size(24), 1);
+        tempoKey = key(engine.bpm + " BPM", this::askBpm).size(20);
+        tempoKey.setOnLongClickListener(x -> { originalTempo(); return true; });
+        cell(second, tempoKey, 2.1f);
+        cell(second, instant("+", () -> setBpm(engine.bpm + 1)).size(24), 1);
+        cell(second, instant("TAP", () -> act(4)).size(14), 1.1f);
+        playKey = instant("", () -> act(0)).icon(Ui.PLAY);
+        cell(second, playKey, 1.6f);
+
+        setContentView(root);
+        immersive();
+        refreshPage();
+    }
+
+    private void go(int p) {
+        closeOverlay();
+        if (p != page) { saveMix(); stopPreview(); query = ""; value = ""; facet = 0; }
+        page = p;
+        if (onLive || body == null) showNav(); else refreshPage();
+    }
+
+    /** Reconstruit seulement le contenu : l'en-tête et le bas restent en place. */
+    private void refreshPage() {
+        if (onLive || body == null) return;
+        int scrollY = shownPage == page && bodyScroll != null ? bodyScroll.getScrollY() : 0;
+        shownPage = page;
+        tabs.select(page < 5 ? page : -1);
+        body.removeAllViews();
+        bodyScroll = null;
+        Arrays.fill(faders, null);
+        Arrays.fill(plates, null);
+        LinearLayout content = column();
+        if (page == MIXER) { body.addView(content, new FrameLayout.LayoutParams(-1, -1)); mixerPage(content); }
+        else {
+            LinearLayout fixedTop = column(), list = column();
+            body.addView(content, new FrameLayout.LayoutParams(-1, -1));
+            content.addView(fixedTop);
+            bodyScroll = new ScrollView(this);
+            bodyScroll.addView(list);
+            content.addView(bodyScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+            if (page >= SETLISTS) title(fixedTop);
+            if (page == RHYTHMS) libraryPage(fixedTop, list, Library.STYLES);
+            else if (page == KITS) libraryPage(fixedTop, list, Library.KITS);
+            else if (page == SONGS) libraryPage(fixedTop, list, Library.SONGS);
+            else if (page == SETLISTS) libraryPage(fixedTop, list, Library.SETS);
+            else if (page == MAPPINGS) libraryPage(fixedTop, list, Library.MAPS);
+            else if (page == GRID) gridPage(fixedTop, list);
+            else if (page == SETTINGS) settingsPage(list);
+            else setPage(fixedTop, list);
+            ScrollView s = bodyScroll;
+            if (scrollY > 0) s.post(() -> s.scrollTo(0, scrollY));
         }
-        if (tab == 0) libraryTab(body);
-        else if (tab == 1) gridTab(body);
-        else if (tab == 2) mixerTab(body);
-        else settingsTab(body);
-        finishScreen(root);
+        update();
+    }
+
+    private void title(LinearLayout top) {
+        String name = page == SETLISTS ? "Setlists" : page == MAPPINGS ? "Mappings" : page == SETTINGS ? "Réglages"
+            : lib.meta(Library.SETS, setId).getProperty("name", "Setlist");
+        LinearLayout line = fixed(top, 46);
+        line.addView(key("", () -> go(page == ONE_SET ? SETLISTS : RHYTHMS)).icon(Ui.BACK), new LinearLayout.LayoutParams(dp(52), -1));
+        TextView t = label(line, name, 20, Ui.INK);
+        t.setPadding(dp(10), dp(8), 0, 0);
     }
 
     private String styleName() { return styleId.isEmpty() ? "Style démo" : lib.meta(Library.STYLES, styleId).getProperty("name", "Style"); }
@@ -339,30 +644,30 @@ public class MainActivity extends Activity {
 
     // ---------- Grille ----------
 
-    private void gridTab(LinearLayout root) {
+    private void gridPage(LinearLayout top, LinearLayout list) {
         Pattern section = engine.pattern(edited);
         int bar = section == null ? Pattern.PPQ * 4 : section.barTicks, bars = section == null ? 1 : section.length / bar;
         barShown %= bars;
-        LinearLayout tools = fixed(root, 48);
-        cell(tools, pad(Style.NAMES[edited], x -> new AlertDialog.Builder(this).setTitle("Section à éditer")
-            .setItems(Style.NAMES, (d, w) -> { edited = w; barShown = 0; showNav(); }).show()), 1);
-        cell(tools, pad("Mesure " + (barShown + 1) + "/" + bars, x -> { barShown++; showNav(); }), 1);
-        LinearLayout more = fixed(root, 48);
-        cell(more, pad("Ajouter un instrument", x -> {
+        LinearLayout tools = fixed(top, 48);
+        tools.setPadding(dp(6), dp(2), dp(6), 0);
+        cell(tools, key(Style.NAMES[edited], () -> new AlertDialog.Builder(this).setTitle("Section à éditer")
+            .setItems(Style.NAMES, (d, w) -> { edited = w; barShown = 0; refreshPage(); }).show()), 1.5f);
+        cell(tools, key("Mes. " + (barShown + 1) + "/" + bars, () -> { barShown++; refreshPage(); }).size(14), 1.2f);
+        cell(tools, key("", () -> {
             String[] all = new String[47];
             for (int i = 0; i < all.length; i++) all[i] = Kit.noteName(35 + i);
-            new AlertDialog.Builder(this).setTitle("Instrument").setItems(all, (d, w) -> { extraNotes.add(35 + w); showNav(); }).show();
-        }).size(14), 1);
-        cell(more, pad("Enregistrer", x -> saveStyle()).size(14), 1);
-        label(root, "Toucher : ajouter ou enlever. Maintenir : force de frappe.", 12, Ui.SOFT);
-        java.util.TreeSet<Integer> rows = section == null ? new java.util.TreeSet<>() : section.notes();
+            new AlertDialog.Builder(this).setTitle("Instrument").setItems(all, (d, w) -> { extraNotes.add(35 + w); refreshPage(); }).show();
+        }).icon(Ui.PLUS), .8f);
+        cell(tools, key("", this::saveStyle).icon(Ui.SAVE), .8f);
+        label(list, "Toucher : ajouter ou enlever. Maintenir : force de frappe.", 12, Ui.SOFT).setPadding(dp(8), dp(4), 0, dp(4));
+        TreeSet<Integer> rows = section == null ? new TreeSet<>() : section.notes();
         rows.addAll(extraNotes);
         for (int n : new int[]{36, 38, 42, 46}) rows.add(n);
         List<Integer> notes = new ArrayList<>(rows);
         List<String> names = new ArrayList<>();
         for (int n : notes) names.add(Kit.noteName(n));
         int from = barShown * bar;
-        root.addView(new Ui.Grid(this, names, (r, s) -> {
+        list.addView(new Ui.Grid(this, names, (r, s) -> {
             Pattern p = engine.pattern(edited);
             int t = from + s * Pattern.STEP;
             return p == null || s * Pattern.STEP >= bar ? 0 : p.velocity(t, t + Pattern.STEP, notes.get(r));
@@ -380,67 +685,112 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------- Mixeur : une tranche par instrument ----------
+    // ---------- Mixeur : une tranche encadrée par instrument ----------
 
-    private void mixerTab(LinearLayout root) {
-        java.util.Set<Integer> used = new java.util.HashSet<>();
+    private void mixerPage(LinearLayout content) {
+        content.setBackgroundColor(0xFFC5D7E6);
+        content.setPadding(dp(4), dp(6), dp(4), dp(6));
+        Set<Integer> used = new HashSet<>();
         for (Pattern p : engine.style().sections) if (p != null) for (int n : p.notes()) used.add(Kit.channelFor(n));
+        LinearLayout desk = new LinearLayout(this);
+        content.addView(desk, new LinearLayout.LayoutParams(-1, -1));
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         LinearLayout strips = new LinearLayout(this);
         scroll.addView(strips);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, -1));
-        strip(strips, Kit.CHANNELS);
+        scroll.setFillViewport(true);
+        cell(desk, scroll, 1);
         // Les instruments du rythme chargé d'abord.
-        for (int c = 0; c < Kit.CHANNELS; c++) if (used.contains(c)) strip(strips, c);
-        for (int c = 0; c < Kit.CHANNELS; c++) if (!used.contains(c)) strip(strips, c);
+        for (int c = 0; c < Kit.CHANNELS; c++) if (used.contains(c)) strip(strips, c, true);
+        for (int c = 0; c < Kit.CHANNELS; c++) if (!used.contains(c)) strip(strips, c, false);
+        strip(desk, Kit.CHANNELS, true);
     }
 
-    private void strip(LinearLayout strips, int ch) {
-        boolean master = ch == Kit.CHANNELS;
+    private void strip(LinearLayout parent, int ch, boolean used) {
+        boolean master = ch == Kit.CHANNELS, wide = landscape();
         LinearLayout box = column();
-        strips.addView(box, new LinearLayout.LayoutParams(dp(68), -1));
-        Ui.Pad name = pad(master ? "GÉNÉRAL" : SHORT[ch], null).size(13);
-        name.colors(master ? Ui.DEEP : Ui.WHITE, master ? Ui.WHITE : Ui.INK);
-        box.addView(name, new LinearLayout.LayoutParams(-1, dp(38)));
-        faders[ch] = new Ui.Fader(this, 1.5f, master ? engine.master : engine.volume[ch], v -> {
+        box.setBackground(new Ui.Strip(this, master));
+        box.setPadding(dp(5), dp(4), dp(5), dp(16));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(82), -1);
+        lp.setMargins(dp(3), 0, dp(3), 0);
+        parent.addView(box, lp);
+
+        Ui.Key name = key(master ? "GÉNÉRAL" : SHORT[ch], null).size(14);
+        name.colors(master ? Ui.INK : used ? FAMILY[ch] : 0xFF98AABA, Ui.WHITE);
+        if (!master) {
+            plates[ch] = name;
+            name.on(() -> say(Kit.NAMES[ch] + (used ? "" : " : absent de ce rythme")));
+        }
+        box.addView(name, new LinearLayout.LayoutParams(-1, dp(wide ? 36 : 50)));
+
+        TextView amount = new TextView(this);
+        amount.setGravity(Gravity.CENTER);
+        amount.setTextColor(Ui.INK);
+        amount.setTextSize(13);
+        float start = master ? engine.master : engine.volume[ch];
+        amount.setText(Math.round(start * 100) + " %");
+
+        Ui.Knob knob = master
+            ? new Ui.Knob(this, "CLIC", 0, 100, Math.round(engine.clickVolume * 100), Ui.INK,
+                v -> { engine.clickVolume = v / 100f; prefs.edit().putInt("clickVol", v).apply(); })
+            : new Ui.Knob(this, "PAN", -100, 100, Math.round(engine.pan[ch] * 100), Ui.INK, v -> engine.pan[ch] = v / 100f);
+        if (!wide) box.addView(knob, new LinearLayout.LayoutParams(-1, dp(68)));
+
+        LinearLayout buttons = new LinearLayout(this);
+        box.addView(buttons, new LinearLayout.LayoutParams(-1, dp(wide ? 34 : 42)));
+        if (master) {
+            Ui.Key click = key("CLIC", null).size(13);
+            click.colors(engine.click ? Ui.GREEN : Ui.ALU, engine.click ? Ui.WHITE : Ui.INK);
+            click.on(() -> {
+                engine.click = !engine.click;
+                prefs.edit().putBoolean("click", engine.click).apply();
+                click.colors(engine.click ? Ui.GREEN : Ui.ALU, engine.click ? Ui.WHITE : Ui.INK);
+            });
+            cell(buttons, click, 1);
+        } else {
+            Ui.Key m = key("M", null).size(14), s = key("S", null).size(14);
+            m.colors(engine.mute[ch] ? Ui.RED : Ui.ALU, engine.mute[ch] ? Ui.WHITE : Ui.INK);
+            s.colors(engine.solo[ch] ? Ui.FLASH : Ui.ALU, Ui.INK);
+            m.instant(() -> { engine.mute[ch] = !engine.mute[ch]; m.colors(engine.mute[ch] ? Ui.RED : Ui.ALU, engine.mute[ch] ? Ui.WHITE : Ui.INK); });
+            s.instant(() -> { engine.solo[ch] = !engine.solo[ch]; s.colors(engine.solo[ch] ? Ui.FLASH : Ui.ALU, Ui.INK); });
+            cell(buttons, m, 1);
+            cell(buttons, s, 1);
+        }
+        faders[ch] = new Ui.Fader(this, 1.5f, start, v -> {
             if (master) setMaster(Math.round(v * 100)); else engine.volume[ch] = v;
+            amount.setText(Math.round(v * 100) + " %");
         });
         box.addView(faders[ch], new LinearLayout.LayoutParams(-1, 0, 1));
-        if (master) {
-            box.addView(new View(this), new LinearLayout.LayoutParams(-1, dp(104)));
-            return;
-        }
-        LinearLayout buttons = new LinearLayout(this);
-        box.addView(buttons, new LinearLayout.LayoutParams(-1, dp(40)));
-        Ui.Pad m = pad("M", null), s = pad("S", null);
-        m.colors(engine.mute[ch] ? Ui.RED : Ui.WHITE, engine.mute[ch] ? Ui.WHITE : Ui.INK);
-        s.colors(engine.solo[ch] ? Ui.FLASH : Ui.WHITE, Ui.INK);
-        m.setOnClickListener(x -> { engine.mute[ch] = !engine.mute[ch]; m.colors(engine.mute[ch] ? Ui.RED : Ui.WHITE, engine.mute[ch] ? Ui.WHITE : Ui.INK); });
-        s.setOnClickListener(x -> { engine.solo[ch] = !engine.solo[ch]; s.colors(engine.solo[ch] ? Ui.FLASH : Ui.WHITE, Ui.INK); });
-        cell(buttons, m, 1);
-        cell(buttons, s, 1);
-        box.addView(new Ui.Knob(this, "PAN", -100, 100, Math.round(engine.pan[ch] * 100), v -> engine.pan[ch] = v / 100f), new LinearLayout.LayoutParams(-1, dp(64)));
+        box.addView(amount, new LinearLayout.LayoutParams(-1, dp(20)));
     }
 
     private void saveStyle() {
-        prompt("Nom du style", styleId.isEmpty() ? "Mon style" : lib.meta(Library.STYLES, styleId).getProperty("name", ""), false, name -> {
+        LinearLayout f = column();
+        f.setPadding(dp(16), 0, dp(16), 0);
+        EditText name = field(f, "Nom", styleId.isEmpty() ? "Mon style" : styleName(), false);
+        boolean[] replace = {false};
+        if (engine.bpm != engine.style().bpm)
+            f.addView(new Ui.Switch(this, "Tempo d'origine : " + engine.bpm + " au lieu de " + engine.style().bpm, false, on -> replace[0] = on),
+                new LinearLayout.LayoutParams(-1, dp(48)));
+        new AlertDialog.Builder(this).setTitle("Enregistrer le rythme").setView(f).setNegativeButton("Annuler", null).setPositiveButton("Enregistrer", (d, w) -> {
             try {
                 Style s = engine.style();
-                s.bpm = engine.bpm;
-                if (!styleId.isEmpty() && name.equals(lib.meta(Library.STYLES, styleId).getProperty("name"))) lib.write(lib.data(Library.STYLES, styleId), s.toBytes());
-                else styleId = lib.add(Library.STYLES, name, s.toBytes());
+                if (replace[0]) s.bpm = engine.bpm;
+                String n = name.getText().toString().trim();
+                if (n.isEmpty()) n = "Mon style";
+                if (!styleId.isEmpty() && n.equals(styleName())) lib.write(lib.data(Library.STYLES, styleId), s.toBytes());
+                else styleId = lib.add(Library.STYLES, n, s.toBytes());
                 prefs.edit().putString("style", styleId).apply();
                 describe(styleId, s);
                 say("Style enregistré");
             } catch (Exception e) { error("Enregistrement impossible", e); }
-        });
+        }).show();
     }
 
     // ---------- Actions, pédalier, clavier ----------
 
     private void act(int action) {
         switch (action) {
-            case 0: if (engine.isPlaying()) engine.stop(); else if (!engine.start(false)) say("Section vide"); break;
+            case 0: stopPreview(); if (engine.isPlaying()) engine.stop(); else if (!engine.start(false)) say("Section vide"); break;
             case 1: if (!engine.move(1)) say("Fin de la chanson"); break;
             case 2: if (!engine.move(-1)) say("Début de la chanson"); break;
             case 3: if (!engine.fill()) say("Fill indisponible"); break;
@@ -448,6 +798,7 @@ public class MainActivity extends Activity {
             case 5: if (!engine.restart()) say("Rien à reprendre"); break;
             case 6: engine.end(); break;
             case 11:
+                stopPreview();
                 if (engine.isPlaying()) { if (!engine.force(Style.INTRO)) say("Intro indisponible"); }
                 else if (!engine.start(true)) say("Section vide");
                 break;
@@ -471,12 +822,18 @@ public class MainActivity extends Activity {
 
     @Override public boolean onKeyDown(int key, KeyEvent e) {
         if (key == KeyEvent.KEYCODE_BACK) {
-            if (onLive) { if (locked) say("Écran verrouillé"); else showNav(); }
+            if (overlay != null) closeOverlay();
+            else if (onLive) { if (locked) say("Écran verrouillé"); else showNav(); }
+            else if (page >= SETLISTS) go(page == ONE_SET ? SETLISTS : RHYTHMS);
             else new AlertDialog.Builder(this).setMessage("Quitter ?").setPositiveButton("Quitter", (d, w) -> { saveMix(); finish(); }).setNegativeButton("Rester", null).show();
             return true;
         }
         if (key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN) return super.onKeyDown(key, e);
-        if (e.getRepeatCount() == 0 && (learning >= 0 || prefs.getInt("map_key" + key, -1) >= 0)) { onControl("key" + key); return true; }
+        if (e.getRepeatCount() == 0 && (learning >= 0 || prefs.getInt("map_key" + key, -1) >= 0)) {
+            onControl("key" + key);
+            if (learning < 0 && page == SETTINGS) refreshPage();
+            return true;
+        }
         return super.onKeyDown(key, e);
     }
 
@@ -506,6 +863,7 @@ public class MainActivity extends Activity {
     }
 
     private void saveMix() {
+        if (!kitReady) return;
         SharedPreferences.Editor e = prefs.edit();
         Properties p = kitId.isEmpty() ? null : lib.meta(Library.KITS, kitId);
         for (int c = 0; c < Kit.CHANNELS; c++) {
@@ -517,124 +875,239 @@ public class MainActivity extends Activity {
         if (p != null) try { lib.saveMeta(Library.KITS, kitId, p); } catch (Exception x) { error("Mixage non enregistré", x); }
     }
 
-    // ---------- Bibliothèque : catégories, favoris, récents, recherche ----------
+    // ---------- Bibliothèque : étiquettes, favoris, récents, recherche ----------
 
-    private void libraryTab(LinearLayout root) {
-        String[] names = {"Rythmes", "Kits", "Chansons", "Setlists", "Mappings"};
-        String[] dirs = {Library.STYLES, Library.KITS, Library.SONGS, Library.SETS, Library.MAPS};
-        LinearLayout top = fixed(root, 42);
-        for (int i = 0; i < dirs.length; i++) {
-            int n = i;
-            Ui.Pad b = pad(names[i], x -> { folder = dirs[n]; query = ""; category = "Tous"; showNav(); }).size(13);
-            b.colors(folder.equals(dirs[i]) ? Ui.SKY : Ui.WHITE, folder.equals(dirs[i]) ? Ui.WHITE : Ui.INK);
-            cell(top, b, 1);
-        }
-        LinearLayout tools = fixed(root, 48);
-        cell(tools, pad(query.isEmpty() ? "Rechercher" : query, x -> prompt("Nom ou catégorie", query, false, v -> { query = v; showNav(); })).icon(Ui.NONE), 1);
-        if (folder.equals(Library.STYLES)) {
-            cell(tools, primary("Importer", x -> pick(PICK_STYLES, true)), 1);
-            cell(tools, pad("Style démo", x -> { freeMode(); loadStyle(""); prefs.edit().remove("style").apply(); showNav(); }), 1);
-        } else if (folder.equals(Library.KITS)) {
-            cell(tools, primary("Importer SF2", x -> pick(PICK_SF2, false)), 1);
-            cell(tools, primary("Importer WAV", x -> pick(PICK_WAVS, true)), 1);
-            cell(tools, pad("Kit intégré", x -> { saveMix(); loadKit(""); showNav(); }), 1);
-        } else if (folder.equals(Library.MAPS)) {
-            cell(tools, primary("Importer", x -> pick(PICK_MAP, true)), 1);
-            cell(tools, pad("Sans mapping", x -> { loadMap(""); say("Mapping désactivé"); }), 1);
-        } else if (folder.equals(Library.SONGS)) {
-            cell(tools, primary("Nouvelle chanson", x -> newSong()), 1);
-        } else {
-            cell(tools, primary("Nouvelle setlist", x -> prompt("Nom de la setlist", "Concert", false, v -> {
-                try { lib.add(Library.SETS, v, new byte[0]); showNav(); } catch (Exception e) { error("Échec", e); } })), 1);
-        }
+    private String genre(Properties p) {
+        String g = p.getProperty("genre");
+        if (g != null) return g;
+        String[] old = p.getProperty("tags", "").trim().split("\\s+", 2);
+        return old[0];
+    }
 
-        List<Library.Item> items = lib.list(folder, query);
-        java.util.TreeSet<String> categories = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        for (Library.Item i : items) if (!i.tags.trim().isEmpty()) categories.add(i.tags.trim().split("\\s+")[0]);
-        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
-        LinearLayout chips = new LinearLayout(this);
-        chipScroll.addView(chips);
-        root.addView(chipScroll, new LinearLayout.LayoutParams(-1, dp(40)));
-        List<String> all = new ArrayList<>(java.util.Arrays.asList("Tous", "Favoris", "Récents"));
-        all.addAll(categories);
-        for (String name : all) {
-            Ui.Pad chip = pad(name, x -> { category = name; showNav(); }).size(13);
-            chip.colors(category.equals(name) ? Ui.DEEP : Ui.WHITE, category.equals(name) ? Ui.WHITE : Ui.DEEP);
-            chips.addView(chip, new LinearLayout.LayoutParams(dp(Math.max(64, 26 + name.length() * 8)), -1));
-        }
-        if (category.equals("Favoris")) items.removeIf(i -> !i.favorite);
-        else if (category.equals("Récents")) {
-            items.removeIf(i -> used(i.id) == 0);
-            items.sort((a, b) -> Long.compare(used(b.id), used(a.id)));
-            while (items.size() > 12) items.remove(items.size() - 1);
-        } else if (!category.equals("Tous")) items.removeIf(i -> !(i.tags.trim() + " ").toLowerCase(java.util.Locale.ROOT).startsWith(category.toLowerCase(java.util.Locale.ROOT) + " "));
+    private String mood(Properties p) {
+        String m = p.getProperty("mood");
+        if (m != null) return m;
+        String[] old = p.getProperty("tags", "").trim().split("\\s+", 2);
+        return p.getProperty("genre") == null && old.length > 1 ? old[1] : "";
+    }
 
-        if (items.isEmpty()) label(root, "Aucun élément ici. Touchez Importer pour ajouter les vôtres.", 14, Ui.SOFT).setPadding(dp(8), dp(20), dp(8), 0);
-        int columns = landscape() ? 2 : 1, index = 0;
-        LinearLayout line = null;
-        for (Library.Item item : items) {
-            if (index++ % columns == 0) line = fixed(root, 60);
-            boolean current = item.id.equals(styleId) || item.id.equals(kitId) || item.id.equals(mapId) || item.id.equals(songId);
-            String details = item.tags.isEmpty() ? "Sans catégorie" : item.tags;
-            if (folder.equals(Library.STYLES)) {
-                Properties m = lib.meta(Library.STYLES, item.id);
-                details = m.getProperty("bpm", "?") + " BPM   " + m.getProperty("sig", "") + "   " + item.tags;
-            }
-            Ui.Pad open = pad(item.name, x -> open(item.id)).sub(details).left().size(17);
-            open.colors(current ? Ui.SKY : Ui.WHITE, current ? Ui.WHITE : Ui.INK);
-            cell(line, open, 6);
-            Ui.Pad star = pad("", x -> {
-                Properties p = lib.meta(folder, item.id);
-                p.setProperty("favorite", "" + !item.favorite);
-                saveMeta(folder, item.id, p);
-            }).icon(Ui.STAR);
-            star.colors(Ui.WHITE, item.favorite ? Ui.FLASH : Ui.LINE);
-            cell(line, star, 1);
-            cell(line, pad("", x -> options(item)).icon(Ui.MORE), .9f);
-        }
+    private String tempo(Properties p) {
+        int bpm = number(p.getProperty("bpm"), 0);
+        return bpm == 0 ? "" : bpm < 90 ? TEMPOS[0] : bpm <= 130 ? TEMPOS[1] : TEMPOS[2];
+    }
+
+    private String facetValue(String kind, Properties p) {
+        return kind.equals("Genre") ? genre(p) : kind.equals("Ambiance") ? mood(p) : kind.equals("Mesure") ? p.getProperty("sig", "") : tempo(p);
     }
 
     private long used(String id) { return prefs.getLong("used_" + id, 0); }
 
+    private void libraryPage(LinearLayout top, LinearLayout list, String dir) {
+        boolean styles = dir.equals(Library.STYLES), kits = dir.equals(Library.KITS), labelled = styles || kits;
+        List<Library.Item> items = lib.list(dir, query);
+
+        LinearLayout tools = fixed(top, 46);
+        tools.setPadding(dp(8), dp(2), dp(8), 0);
+        cell(tools, key(query.isEmpty() ? "Rechercher" : "« " + query + " »", () -> prompt("Nom ou étiquette", query, false, v -> { query = v; refreshPage(); })).size(14), 1);
+        if (styles) tools.addView(tool(Ui.IMPORT, () -> pick(PICK_STYLES, true)));
+        else if (kits) {
+            tools.addView(key("SF2", () -> pick(PICK_SF2, false)).icon(Ui.IMPORT).size(13), new LinearLayout.LayoutParams(dp(56), -1));
+            tools.addView(key("WAV", () -> pick(PICK_WAVS, true)).icon(Ui.IMPORT).size(13), new LinearLayout.LayoutParams(dp(56), -1));
+        } else if (dir.equals(Library.MAPS)) tools.addView(tool(Ui.IMPORT, () -> pick(PICK_MAP, true)));
+        else if (dir.equals(Library.SONGS)) tools.addView(tool(Ui.PLUS, this::newSong));
+        else tools.addView(tool(Ui.PLUS, () -> prompt("Nom de la setlist", "Concert", false, v -> {
+            try { lib.add(Library.SETS, v, new byte[0]); refreshPage(); } catch (Exception e) { error("Échec", e); } })));
+
+        if (labelled) {
+            String[] kinds = styles ? new String[]{"Tous", "Genre", "Ambiance", "Mesure", "Tempo"} : new String[]{"Tous", "Genre", "Ambiance"};
+            if (facet >= kinds.length) facet = 0;
+            top.addView(new Ui.Segment(this, kinds, facet, i -> { facet = i; value = ""; refreshPage(); }), new LinearLayout.LayoutParams(-1, dp(44)));
+            List<String> values = new ArrayList<>();
+            if (facet == 0) values.addAll(Arrays.asList("Favoris", "Récents"));
+            else if (kinds[facet].equals("Tempo")) values.addAll(Arrays.asList(TEMPOS));
+            else {
+                TreeSet<String> set = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+                for (Library.Item i : items) { String v = facetValue(kinds[facet], i.meta); if (!v.isEmpty()) set.add(v); }
+                values.addAll(set);
+            }
+            if (facet > 0 && values.isEmpty()) label(top, "Aucune étiquette. Menu d'un élément, puis Étiquettes.", 12, Ui.SOFT).setPadding(dp(10), dp(4), 0, dp(4));
+            else chips(top, values, value, v -> { value = v.equals(value) ? "" : v; refreshPage(); });
+            if (!value.isEmpty()) {
+                if (facet > 0) items.removeIf(i -> !facetValue(kinds[facet], i.meta).equalsIgnoreCase(value));
+                else if (value.equals("Favoris")) items.removeIf(i -> !i.favorite);
+                else {
+                    items.removeIf(i -> used(i.id) == 0);
+                    items.sort((a, b) -> Long.compare(used(b.id), used(a.id)));
+                    while (items.size() > 12) items.remove(items.size() - 1);
+                }
+            }
+        }
+        View edge = new View(this);
+        edge.setBackgroundColor(0xFF9DB6CB);
+        top.addView(edge, new LinearLayout.LayoutParams(-1, dp(1)));
+
+        if (labelled && value.isEmpty() && query.isEmpty()) {
+            boolean current = styles ? styleId.isEmpty() : kitId.isEmpty();
+            item(list, styles ? "Style démo" : "Kit intégré", styles ? "4/4  ·  inclus dans l'application" : "Sons de synthèse inclus", styles ? "100" : "",
+                true, false, false, current, (dir + ":").equals(previewKey), zone -> {
+                    if (zone == Ui.Item.LISTEN) listen(dir, "");
+                    else { stopPreview(); if (styles) { freeMode(); loadStyle(""); } else loadKit(""); refreshPage(); }
+                });
+        }
+        if (items.isEmpty() && !labelled) label(list, "Rien ici pour le moment.", 14, Ui.SOFT).setPadding(dp(16), dp(20), 0, 0);
+        for (Library.Item it : items) {
+            List<String> detail = new ArrayList<>();
+            if (styles && !it.meta.getProperty("sig", "").isEmpty()) detail.add(it.meta.getProperty("sig"));
+            if (!genre(it.meta).isEmpty()) detail.add(genre(it.meta));
+            if (!mood(it.meta).isEmpty()) detail.add(mood(it.meta));
+            if (dir.equals(Library.SONGS)) {
+                Properties s = lib.props(lib.data(dir, it.id));
+                detail.add((s.getProperty("key", "") + "  " + s.getProperty("notes", "")).trim());
+            }
+            String text = String.join("  ·  ", detail);
+            if (text.isEmpty() && labelled) text = "Sans étiquette";
+            boolean current = it.id.equals(styleId) || it.id.equals(kitId) || it.id.equals(mapId) || it.id.equals(songId);
+            item(list, it.name, text, styles ? it.meta.getProperty("bpm", "") : "", labelled, true, it.favorite, current,
+                (dir + ":" + it.id).equals(previewKey), zone -> {
+                    if (zone == Ui.Item.LISTEN) listen(dir, it.id);
+                    else if (zone == Ui.Item.STAR_ZONE) {
+                        Properties p = lib.meta(dir, it.id);
+                        p.setProperty("favorite", "" + !it.favorite);
+                        saveMeta(dir, it.id, p);
+                    } else if (zone == Ui.Item.MENU_ZONE) options(dir, it);
+                    else open(dir, it.id);
+                });
+        }
+        if (dir.equals(Library.MAPS)) item(list, "Sans mapping", "Notes jouées telles quelles", "", false, false, false, mapId.isEmpty(), false,
+            zone -> { loadMap(""); refreshPage(); });
+    }
+
+    private void item(LinearLayout list, String title, String detail, String side, boolean listen, boolean star, boolean favorite,
+                      boolean current, boolean playing, Ui.Item.Listener l) {
+        list.addView(new Ui.Item(this, title, detail, side, listen, star, favorite, current, playing, l), new LinearLayout.LayoutParams(-1, dp(62)));
+    }
+
+    private View tool(int icon, Runnable action) {
+        Ui.Key k = key("", action).icon(icon);
+        k.colors(Ui.SKY, Ui.WHITE);
+        k.setLayoutParams(new LinearLayout.LayoutParams(dp(60), -1));
+        return k;
+    }
+
+    private interface Text { void accept(String s); }
+
+    private void chips(LinearLayout parent, List<String> values, String selected, Text pick) {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout line = new LinearLayout(this);
+        line.setPadding(dp(6), 0, dp(6), 0);
+        scroll.addView(line);
+        parent.addView(scroll, new LinearLayout.LayoutParams(-1, dp(40)));
+        for (String v : values) {
+            Ui.Key chip = key(v, () -> pick.accept(v)).size(13);
+            chip.colors(v.equals(selected) ? Ui.DEEP : Ui.ALU, v.equals(selected) ? Ui.WHITE : Ui.DEEP);
+            line.addView(chip, new LinearLayout.LayoutParams(dp(Math.max(68, Math.min(180, 30 + v.length() * 7))), -1));
+        }
+    }
+
+    /** Étiquettes déjà créées, pour les réutiliser sans les retaper. */
+    private TreeSet<String> known(String kind) {
+        TreeSet<String> set = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        set.addAll(prefs.getStringSet("labels_" + kind, new HashSet<>()));
+        for (String dir : new String[]{Library.STYLES, Library.KITS})
+            for (Library.Item i : lib.list(dir, "")) set.add(facetValue(kind, i.meta));
+        set.remove("");
+        return set;
+    }
+
+    private void labelDialog(String dir, List<String> ids) {
+        boolean one = ids.size() == 1;
+        Properties first = lib.meta(dir, ids.get(0));
+        String[] kinds = {"Genre", "Ambiance"};
+        String[] chosen = {one ? genre(first) : "", one ? mood(first) : ""};
+        EditText[] fresh = new EditText[2];
+        LinearLayout f = column();
+        f.setPadding(dp(14), 0, dp(14), 0);
+        for (int k = 0; k < 2; k++) {
+            int n = k;
+            heading(f, kinds[k]);
+            LinearLayout holder = column();
+            f.addView(holder);
+            Runnable[] draw = new Runnable[1];
+            draw[0] = () -> {
+                holder.removeAllViews();
+                TreeSet<String> all = known(kinds[n]);
+                if (!all.isEmpty()) chips(holder, new ArrayList<>(all), chosen[n], v -> { chosen[n] = v.equals(chosen[n]) ? "" : v; draw[0].run(); });
+            };
+            draw[0].run();
+            fresh[k] = field(f, "", "", false);
+            fresh[k].setHint(k == 0 ? "Nouveau genre (ex. Salegy)" : "Nouvelle ambiance (ex. Calme)");
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(f);
+        new AlertDialog.Builder(this).setTitle(one ? "Étiquettes" : "Étiquettes pour " + ids.size() + " rythmes").setView(scroll)
+            .setNegativeButton("Annuler", null).setPositiveButton("OK", (d, w) -> {
+                for (int k = 0; k < 2; k++) {
+                    String typed = fresh[k].getText().toString().trim();
+                    if (!typed.isEmpty()) chosen[k] = typed;
+                    if (!chosen[k].isEmpty()) {
+                        Set<String> saved = new HashSet<>(prefs.getStringSet("labels_" + kinds[k], new HashSet<>()));
+                        saved.add(chosen[k]);
+                        prefs.edit().putStringSet("labels_" + kinds[k], saved).apply();
+                    }
+                }
+                for (String id : ids) {
+                    Properties p = lib.meta(dir, id);
+                    String g = !one && chosen[0].isEmpty() ? genre(p) : chosen[0], m = !one && chosen[1].isEmpty() ? mood(p) : chosen[1];
+                    p.setProperty("genre", g);
+                    p.setProperty("mood", m);
+                    p.remove("tags");
+                    try { lib.saveMeta(dir, id, p); } catch (Exception e) { error("Échec", e); }
+                }
+                refreshPage();
+            }).show();
+    }
+
     private void describe(String id, Style s) throws java.io.IOException {
         Properties m = lib.meta(Library.STYLES, id);
         m.setProperty("bpm", "" + s.bpm);
-        Pattern p = s.sections[Style.MAIN];
-        if (p != null) {
-            boolean simple = p.barTicks % Pattern.PPQ == 0 && p.barTicks != Pattern.PPQ * 3;
-            m.setProperty("sig", simple ? p.barTicks / Pattern.PPQ + "/4" : p.barTicks / (Pattern.PPQ / 2) + "/8");
-        }
+        String sig = signature(s);
+        if (!sig.isEmpty()) m.setProperty("sig", sig);
         lib.saveMeta(Library.STYLES, id, m);
     }
 
-    private void open(String id) {
+    private void open(String dir, String id) {
         prefs.edit().putLong("used_" + id, System.currentTimeMillis()).apply();
-        if (folder.equals(Library.STYLES)) { freeMode(); loadStyle(id); showNav(); }
-        else if (folder.equals(Library.KITS)) { saveMix(); loadKit(id); showNav(); }
-        else if (folder.equals(Library.MAPS)) { loadMap(id); say(mapEnabled ? "Mapping actif" : "Mapping choisi (désactivé dans Réglages)"); }
-        else if (folder.equals(Library.SONGS)) loadSong(id);
-        else showSet(id);
+        if (dir.equals(Library.STYLES)) { stopPreview(); freeMode(); loadStyle(id); refreshPage(); }
+        else if (dir.equals(Library.KITS)) { stopPreview(); loadKit(id); }
+        else if (dir.equals(Library.MAPS)) { loadMap(id); say(mapEnabled ? "Mapping actif" : "Mapping choisi (désactivé dans Réglages)"); refreshPage(); }
+        else if (dir.equals(Library.SONGS)) loadSong(id);
+        else { setId = id; go(ONE_SET); }
     }
 
-    private void options(Library.Item item) {
-        String dir = folder;
+    private void options(String dir, Library.Item item) {
         List<String> choices = new ArrayList<>();
-        choices.add("Renommer"); choices.add("Catégorie"); choices.add(item.favorite ? "Retirer des favoris" : "Favori"); choices.add("Supprimer");
+        choices.add("Renommer");
+        choices.add(item.favorite ? "Retirer des favoris" : "Favori");
+        choices.add("Supprimer");
+        if (dir.equals(Library.STYLES) || dir.equals(Library.KITS)) choices.add("Étiquettes");
         if (dir.equals(Library.SONGS)) choices.add("Modifier");
         new AlertDialog.Builder(this).setTitle(item.name).setItems(choices.toArray(new String[0]), (d, w) -> {
             Properties p = lib.meta(dir, item.id);
+            String choice = choices.get(w);
             if (w == 0) prompt("Nom", item.name, false, v -> { p.setProperty("name", v); saveMeta(dir, item.id, p); });
-            else if (w == 1) prompt("Catégorie puis mots-clés (ex. Salegy rapide)", item.tags, false, v -> { p.setProperty("tags", v); saveMeta(dir, item.id, p); });
-            else if (w == 2) { p.setProperty("favorite", "" + !item.favorite); saveMeta(dir, item.id, p); }
-            else if (w == 3) new AlertDialog.Builder(this).setMessage("Supprimer " + item.name + " ?")
-                .setPositiveButton("Supprimer", (x, y) -> { lib.delete(dir, item.id); showNav(); }).setNegativeButton("Annuler", null).show();
+            else if (w == 1) { p.setProperty("favorite", "" + !item.favorite); saveMeta(dir, item.id, p); }
+            else if (w == 2) new AlertDialog.Builder(this).setMessage("Supprimer " + item.name + " ?")
+                .setPositiveButton("Supprimer", (x, y) -> { stopPreview(); lib.delete(dir, item.id); banks.remove(item.id); refreshPage(); })
+                .setNegativeButton("Annuler", null).show();
+            else if (choice.equals("Étiquettes")) labelDialog(dir, new ArrayList<>(Arrays.asList(item.id)));
             else editSong(item.id, Song.load(lib.props(lib.data(dir, item.id))));
         }).show();
     }
 
     private void saveMeta(String dir, String id, Properties p) {
         try { lib.saveMeta(dir, id, p); } catch (Exception e) { error("Échec", e); }
-        showNav();
+        refreshPage();
     }
 
     private void newSong() {
@@ -646,15 +1119,15 @@ public class MainActivity extends Activity {
 
     private void editSong(String id, Song s) {
         LinearLayout f = column();
+        f.setPadding(dp(16), 0, dp(16), 0);
         EditText name = field(f, "Nom", s.name, false);
         EditText bpm = field(f, "BPM", "" + s.bpm, false);
         EditText key = field(f, "Tonalité", s.key, false);
         EditText notes = field(f, "Notes", s.notes, false);
         EditText steps = field(f, "Étapes : section et nombre de mesures", s.stepsText(), true);
-        Ui.Pad lock = pad(s.lockTempo ? "Tempo verrouillé" : "Tempo libre", null);
-        lock.setOnClickListener(x -> { s.lockTempo = !s.lockTempo; lock.text(s.lockTempo ? "Tempo verrouillé" : "Tempo libre"); });
-        cell(fixed(f, 48), lock, 1);
-        cell(fixed(f, 48), pad("Associer le rythme et le kit actuels", x -> { s.style = styleId; s.kit = kitId; s.map = mapId; say("Associés"); }), 1);
+        f.addView(new Ui.Switch(this, "Tempo verrouillé", s.lockTempo, on -> s.lockTempo = on), new LinearLayout.LayoutParams(-1, dp(48)));
+        f.addView(new Ui.Row(this, Ui.DRUM, "Associer le rythme et le kit actuels", styleName() + "  ·  " + kitName(),
+            () -> { s.style = styleId; s.kit = kitId; s.map = mapId; say("Associés"); }), new LinearLayout.LayoutParams(-1, dp(56)));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(f);
         new AlertDialog.Builder(this).setTitle("Chanson").setView(scroll).setNegativeButton("Annuler", null).setPositiveButton("Enregistrer", (d, w) -> {
@@ -670,85 +1143,82 @@ public class MainActivity extends Activity {
                 lib.saveMeta(Library.SONGS, id, p);
                 if (id.equals(songId)) freeMode();
                 if (bad > 0) say(bad + " ligne(s) d'étapes ignorée(s)");
-                showNav();
+                refreshPage();
             } catch (Exception e) { error("Chanson non enregistrée", e); }
         }).show();
     }
 
-    private void showSet(String setId) {
-        onLive = false;
-        LinearLayout root = screen();
-        display = null; tempoPad = null; playPad = null;
-        java.util.Arrays.fill(pads, null);
-        java.util.Arrays.fill(faders, null);
-        Properties p = lib.props(lib.data(Library.SETS, setId));
+    private void setPage(LinearLayout top, LinearLayout list) {
         List<String> ids = new ArrayList<>();
-        for (String s : p.getProperty("songs", "").split(",")) if (!s.isEmpty() && lib.data(Library.SONGS, s).exists()) ids.add(s);
-        LinearLayout top = fixed(root, 50);
-        cell(top, pad("Retour", x -> showNav()), 1);
-        cell(top, primary("Ajouter une chanson", x -> {
+        for (String s : lib.props(lib.data(Library.SETS, setId)).getProperty("songs", "").split(","))
+            if (!s.isEmpty() && lib.data(Library.SONGS, s).exists()) ids.add(s);
+        LinearLayout tools = fixed(top, 46);
+        tools.setPadding(dp(8), 0, dp(8), 0);
+        cell(tools, key("Ajouter une chanson", () -> {
             List<Library.Item> all = lib.list(Library.SONGS, "");
             String[] names = new String[all.size()];
             for (int i = 0; i < names.length; i++) names[i] = all.get(i).name;
-            new AlertDialog.Builder(this).setTitle("Chanson").setItems(names, (d, w) -> { ids.add(all.get(w).id); saveSet(setId, ids); }).show();
-        }), 2);
-        LinearLayout list = column();
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(list);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+            new AlertDialog.Builder(this).setTitle("Chanson").setItems(names, (d, w) -> { ids.add(all.get(w).id); saveSet(ids); }).show();
+        }).size(14), 1);
         for (int i = 0; i < ids.size(); i++) {
             int n = i;
-            LinearLayout line = fixed(list, 56);
-            cell(line, pad((i + 1) + ". " + lib.meta(Library.SONGS, ids.get(i)).getProperty("name", "?"), x -> loadSong(ids.get(n))).left(), 5);
-            cell(line, pad("Monter", x -> { if (n > 0) { ids.add(n - 1, ids.remove(n)); saveSet(setId, ids); } }).size(12), 1.3f);
-            cell(line, pad("Retirer", x -> { ids.remove(n); saveSet(setId, ids); }).size(12), 1.3f);
+            item(list, (i + 1) + ". " + lib.meta(Library.SONGS, ids.get(i)).getProperty("name", "?"), "Toucher pour jouer", "", false, false, false,
+                ids.get(i).equals(songId), false, zone -> {
+                    if (zone != Ui.Item.MENU_ZONE) loadSong(ids.get(n));
+                    else new AlertDialog.Builder(this).setItems(new String[]{"Monter", "Descendre", "Retirer"}, (d, w) -> {
+                        String id = ids.remove(n);
+                        if (w < 2) ids.add(Math.max(0, Math.min(ids.size(), n + (w == 0 ? -1 : 1))), id);
+                        saveSet(ids);
+                    }).show();
+                });
         }
-        finishScreen(root);
     }
 
-    private void saveSet(String setId, List<String> ids) {
+    private void saveSet(List<String> ids) {
         Properties p = new Properties();
         p.setProperty("songs", String.join(",", ids));
         try { lib.write(lib.data(Library.SETS, setId), p); } catch (Exception e) { error("Setlist non enregistrée", e); }
-        showSet(setId);
+        refreshPage();
     }
 
     // ---------- Réglages ----------
 
-    private void settingsTab(LinearLayout root) {
-        section(root, "JEU");
-        flag(root, "Auto-Fill", "autoFill", engine.autoFill, v -> engine.autoFill = v);
-        choice(root, "Décompte", "countIn", new String[]{"Aucun", "1 mesure", "2 mesures"}, engine.countInBars, v -> engine.countInBars = v);
-        flag(root, "Crash à l'arrêt", "crash", engine.crashOnBreak, v -> engine.crashOnBreak = v);
-        section(root, "SON");
-        choice(root, "Résonance", "tail", new String[]{"Longue", "Normale", "Courte"}, engine.tail, v -> engine.tail = v);
-        choice(root, "Vélocité", "dynamics", new String[]{"Égale", "Normale", "Accentuée"}, engine.dynamics, v -> engine.dynamics = v);
-        choice(root, "Tampon audio", "buffer", new String[]{"Minimal", "Court", "Moyen", "Grand", "Très grand"}, prefs.getInt("buffer", 2), v -> { stopAudio(); startAudio(); });
-        flag(root, "Utiliser le mapping", "mapping", mapEnabled, v -> { mapEnabled = v; applyMap(); });
-        section(root, "MÉTRONOME");
-        flag(root, "Clic", "click", engine.click, v -> engine.click = v);
-        flag(root, "Clic à gauche, batterie à droite", "split", engine.splitClick, v -> engine.splitClick = v);
-        LinearLayout vol = fixed(root, 90);
-        cell(vol, new Ui.Knob(this, "VOLUME DU CLIC", 0, 100, Math.round(engine.clickVolume * 100),
-            v -> { engine.clickVolume = v / 100f; prefs.edit().putInt("clickVol", v).apply(); }), 1);
-        section(root, "PÉDALIER : toucher une action, puis la pédale");
-        LinearLayout line = null;
+    private void settingsPage(LinearLayout list) {
+        list.setPadding(dp(14), 0, dp(14), dp(16));
+        heading(list, "MÉTRONOME ET JEU");
+        playSettings(list);
+        heading(list, "SON");
+        flag(list, "Crash à l'arrêt", "crash", engine.crashOnBreak, v -> engine.crashOnBreak = v);
+        segment(list, "Résonance", new String[]{"Longue", "Normale", "Courte"}, engine.tail, i -> { engine.tail = i; prefs.edit().putInt("tail", i).apply(); });
+        segment(list, "Vélocité", new String[]{"Égale", "Normale", "Accentuée"}, engine.dynamics, i -> { engine.dynamics = i; prefs.edit().putInt("dynamics", i).apply(); });
+        int[] sizes = {1, 2, 4, 6, 8};
+        int buffer = prefs.getInt("buffer", 2), at = 1;
+        for (int i = 0; i < sizes.length; i++) if (sizes[i] == buffer) at = i;
+        segment(list, "Réactivité audio (augmenter si le son craque)", new String[]{"Max", "Rapide", "Moyen", "Sûr", "Très sûr"}, at, i -> {
+            prefs.edit().putInt("buffer", sizes[i]).apply();
+            stopAudio();
+            startAudio();
+        });
+        flag(list, "Utiliser le mapping", "mapping", mapEnabled, v -> { mapEnabled = v; applyMap(); });
+        heading(list, "PÉDALIER : toucher une action, puis la pédale");
         for (int i = 0; i < ACTIONS.length; i++) {
             int a = i;
-            if (i % 3 == 0) line = fixed(root, 46);
-            cell(line, pad(ACTIONS[i], x -> { learning = a; say("Appuyez sur la pédale pour " + ACTIONS[a]); }).size(14), 1);
+            String code = "";
+            for (Map.Entry<String, ?> e : prefs.getAll().entrySet())
+                if (e.getKey().startsWith("map_") && Integer.valueOf(a).equals(e.getValue())) code = e.getKey().substring(4);
+            list.addView(new Ui.Row(this, Ui.NONE, ACTIONS[i], code.isEmpty() ? "Non attribué" : code,
+                () -> { learning = a; say("Appuyez sur la pédale pour " + ACTIONS[a]); }), new LinearLayout.LayoutParams(-1, dp(50)));
         }
-        cell(fixed(root, 48), pad("Connecter Bluetooth MIDI", x -> bluetooth()), 1);
-        section(root, "SAUVEGARDE");
-        LinearLayout tools = fixed(root, 48);
-        cell(tools, pad("Exporter tout", x -> {
-            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("application/zip");
-            i.putExtra(Intent.EXTRA_TITLE, "DrumOMB-sauvegarde.zip");
-            launch(i, SAVE_PACK);
-        }), 1);
-        cell(tools, pad("Restaurer", x -> pick(PICK_PACK, false)), 1);
+        list.addView(new Ui.Row(this, Ui.BOLT, "Connecter un pédalier Bluetooth", "L'appareil doit être appairé", this::bluetooth),
+            new LinearLayout.LayoutParams(-1, dp(58)));
+    }
+
+    private void export() {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/zip");
+        i.putExtra(Intent.EXTRA_TITLE, "RAONA-sauvegarde.zip");
+        launch(i, SAVE_PACK);
     }
 
     private void bluetooth() {
@@ -827,7 +1297,7 @@ public class MainActivity extends Activity {
                 WavKit.load(pack, rate);
                 int ignored = skipped;
                 prompt("Nom du kit", "Kit WAV", false, name -> {
-                    try { lib.add(Library.KITS, name, pack); showNav(); say(sounds.size() + " sons, " + ignored + " ignoré(s)"); }
+                    try { lib.add(Library.KITS, name, pack); refreshPage(); say(sounds.size() + " sons, " + ignored + " ignoré(s)"); }
                     catch (Exception e) { error("Import impossible", e); }
                 });
             } else {
@@ -856,14 +1326,8 @@ public class MainActivity extends Activity {
                         ok++;
                     } catch (Throwable e) { problems.append(name).append(" : ").append(e.getMessage()).append('\n'); }
                 }
-                showNav();
-                if (code == PICK_STYLES && !added.isEmpty()) prompt("Catégorie (ex. Salegy, Rock, Slow)", "", false, v -> {
-                    for (String id : added) {
-                        Properties p = lib.meta(Library.STYLES, id);
-                        p.setProperty("tags", v.trim());
-                        saveMeta(Library.STYLES, id, p);
-                    }
-                });
+                refreshPage();
+                if (code == PICK_STYLES && !added.isEmpty()) labelDialog(Library.STYLES, added);
                 if (problems.length() > 0) new AlertDialog.Builder(this).setTitle(ok + " importé(s), des erreurs").setMessage(problems.toString()).setPositiveButton("OK", null).show();
                 else say(ok + " importé(s)");
             }
@@ -874,6 +1338,8 @@ public class MainActivity extends Activity {
         try (InputStream in = getContentResolver().openInputStream(uri)) {
             if (in == null) throw new java.io.IOException("Fichier inaccessible");
             say(lib.importZip(in, replace) + " élément(s) importé(s)");
+            banks.clear();
+            refreshPage();
         } catch (Exception e) { error("Import impossible", e); }
     }
 
@@ -884,6 +1350,7 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         saveMix();
         engine.stop();
+        stopPreview();
         ui.removeCallbacks(refresh);
         stopAudio();
         super.onPause();
@@ -905,19 +1372,28 @@ public class MainActivity extends Activity {
         AudioTrack track = null;
         try {
             int min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
+            int level = Math.max(1, prefs.getInt("buffer", 2));
             track = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                 .setAudioFormat(new AudioFormat.Builder().setSampleRate(rate)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(Math.max(min, 1024) * Math.max(1, prefs.getInt("buffer", 2)) / 2 + 1024)
+                .setBufferSizeInBytes(Math.max(min, burst * 4 * (level + 2)))
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
                 .build();
-            short[] buf = new short[384];
+            // Tampon réellement utilisé : quelques paquets, agrandi tout seul si le son manque.
+            int frames = burst * (level + 1);
+            track.setBufferSizeInFrames(frames);
+            short[] buf = new short[2 * Math.max(96, Math.min(burst, 384))], other = new short[buf.length];
             track.play();
+            int underruns = track.getUnderrunCount(), grown = 0;
             while (running) {
                 engine.render(buf);
+                preview.render(other);
+                for (int i = 0; i < buf.length; i++) buf[i] = (short) Math.max(-32768, Math.min(32767, buf[i] + other[i]));
                 if (track.write(buf, 0, buf.length) < 0) break;
+                int u = track.getUnderrunCount();
+                if (u > underruns && grown < 8) { underruns = u; grown++; frames += burst; track.setBufferSizeInFrames(frames); }
             }
         } catch (RuntimeException e) {
             ui.post(() -> say("Erreur audio : " + e.getMessage()));
@@ -928,7 +1404,6 @@ public class MainActivity extends Activity {
 
     // ---------- Petits composants ----------
 
-    private interface Text { void accept(String s); }
     private interface Int { void accept(int v); }
     private interface Flag { void accept(boolean v); }
 
@@ -941,19 +1416,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(title).setMessage(String.valueOf(e.getMessage())).setPositiveButton("OK", null).show();
     }
 
-    private LinearLayout screen() {
-        display = null; tempoKnob = null; playPad = null; tempoPad = null;
-        java.util.Arrays.fill(faders, null);
-        LinearLayout l = column();
-        l.setBackground(new Ui.Backdrop());
-        l.setPadding(dp(6), dp(6), dp(6), dp(6));
-        return l;
-    }
-
-    private void finishScreen(LinearLayout root) { setContentView(root); immersive(); update(); }
-
     private LinearLayout column() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
-    private LinearLayout row(LinearLayout parent) { LinearLayout l = new LinearLayout(this); parent.addView(l); return l; }
 
     private LinearLayout fixed(LinearLayout parent, int height) {
         LinearLayout l = new LinearLayout(this);
@@ -969,72 +1432,40 @@ public class MainActivity extends Activity {
 
     private void cell(LinearLayout row, View v, float weight) { row.addView(v, new LinearLayout.LayoutParams(0, -1, weight)); }
 
-    private Ui.Pad pad(String text, View.OnClickListener l) {
-        Ui.Pad p = new Ui.Pad(this, text);
-        p.setOnClickListener(l);
-        return p;
+    private Ui.Key key(String text, Runnable action) {
+        Ui.Key k = new Ui.Key(this, text);
+        if (action != null) k.on(action);
+        return k;
     }
 
-    private Ui.Pad primary(String text, View.OnClickListener l) { return pad(text, l).colors(Ui.SKY, Ui.WHITE); }
+    /** Touche qui réagit dès le contact, pour le jeu. */
+    private Ui.Key instant(String text, Runnable action) { return new Ui.Key(this, text).instant(action); }
 
-    private Ui.Pad toggle(String text, boolean initial, Flag apply) {
-        boolean[] on = {initial};
-        Ui.Pad b = pad(text, null).led(initial ? Ui.GREEN : Ui.LINE);
-        b.setOnClickListener(x -> { on[0] = !on[0]; b.led(on[0] ? Ui.GREEN : Ui.LINE); apply.accept(on[0]); });
-        return b;
-    }
-
-    private TextView text(LinearLayout parent, String s, int size) {
+    private TextView label(LinearLayout parent, String s, int size, int color) {
         TextView t = new TextView(this);
         t.setText(s);
         t.setTextSize(size);
-        t.setTextColor(Ui.INK);
+        t.setTextColor(color);
         parent.addView(t);
         return t;
     }
 
-    private TextView label(LinearLayout parent, String s, int size, int color) {
-        TextView t = text(parent, s, size);
-        t.setTextColor(color);
-        return t;
+    private void heading(LinearLayout parent, String name) { label(parent, name, 13, Ui.DEEP).setPadding(dp(4), dp(12), 0, dp(4)); }
+
+    private void flag(LinearLayout parent, String label, String key, boolean initial, Flag apply) {
+        parent.addView(new Ui.Switch(this, label, initial, on -> {
+            prefs.edit().putBoolean(key, on).apply();
+            apply.accept(on);
+        }), new LinearLayout.LayoutParams(-1, dp(48)));
     }
 
-    private void section(LinearLayout root, String name) { label(root, name, 13, Ui.DEEP).setPadding(dp(8), dp(12), 0, dp(2)); }
-
-    private void flag(LinearLayout root, String label, String key, boolean initial, Flag apply) {
-        boolean[] on = {initial};
-        Ui.Pad b = pad(label, null).left().size(15);
-        b.sub(initial ? "Activé" : "Désactivé");
-        b.colors(initial ? Ui.SKY : Ui.WHITE, initial ? Ui.WHITE : Ui.INK);
-        b.setOnClickListener(x -> {
-            on[0] = !on[0];
-            prefs.edit().putBoolean(key, on[0]).apply();
-            apply.accept(on[0]);
-            b.sub(on[0] ? "Activé" : "Désactivé").colors(on[0] ? Ui.SKY : Ui.WHITE, on[0] ? Ui.WHITE : Ui.INK);
-        });
-        cell(fixed(root, 52), b, 1);
-    }
-
-    /** Pour "Tampon audio" les valeurs sont 1, 2, 4, 6, 8 ; sinon l'index. */
-    private void choice(LinearLayout root, String label, String key, String[] names, int current, Int apply) {
-        int[] values = key.equals("buffer") ? new int[]{1, 2, 4, 6, 8} : new int[]{0, 1, 2};
-        int[] index = {0};
-        for (int i = 0; i < values.length; i++) if (values[i] == current) index[0] = i;
-        Ui.Pad b = pad(label, null).left().size(15);
-        b.sub(names[index[0]]);
-        b.setOnClickListener(x -> {
-            index[0] = (index[0] + 1) % names.length;
-            prefs.edit().putInt(key, values[index[0]]).apply();
-            b.sub(names[index[0]]);
-            apply.accept(values[index[0]]);
-        });
-        cell(fixed(root, 52), b, 1);
+    private void segment(LinearLayout parent, String label, String[] names, int current, Int apply) {
+        heading(parent, label);
+        parent.addView(new Ui.Segment(this, names, current, apply::accept), new LinearLayout.LayoutParams(-1, dp(46)));
     }
 
     private EditText field(LinearLayout parent, String label, String value, boolean multiline) {
-        TextView t = new TextView(this);
-        t.setText(label);
-        parent.addView(t);
+        if (!label.isEmpty()) label(parent, label, 13, Ui.SOFT);
         EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_TEXT | (multiline ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0));
         e.setText(value);
@@ -1044,6 +1475,7 @@ public class MainActivity extends Activity {
 
     private void prompt(String title, String value, boolean multiline, Text done) {
         LinearLayout f = column();
+        f.setPadding(dp(16), 0, dp(16), 0);
         EditText e = field(f, "", value, multiline);
         new AlertDialog.Builder(this).setTitle(title).setView(f).setNegativeButton("Annuler", null)
             .setPositiveButton("OK", (d, w) -> done.accept(e.getText().toString())).show();
