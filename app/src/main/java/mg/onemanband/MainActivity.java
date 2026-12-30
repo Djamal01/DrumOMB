@@ -444,19 +444,19 @@ public class MainActivity extends Activity {
             cell(tempo, instant("TAP", () -> act(4)).size(22), 1.6f);
             cell(tempo, instant("+1", () -> setBpm(engine.bpm + 1)).size(24), 1);
             for (int row = 0; row < 2; row++) {
-                LinearLayout line = weighted(lower, 1.5f);
+                LinearLayout line = weighted(lower, 1.15f);
                 for (int i = row * 2; i < row * 2 + 2; i++) {
                     int v = i;
-                    pads[Style.MAIN + i] = instant("" + (char) ('A' + i), () -> act(7 + v)).size(44);
+                    pads[Style.MAIN + i] = instant("" + (char) ('A' + i), () -> act(7 + v)).size(34);
                     cell(line, pads[Style.MAIN + i], 1);
                 }
             }
-            LinearLayout big = weighted(lower, 1.1f);
+            LinearLayout big = weighted(lower, .95f);
             cell(big, instant("FILL", () -> act(3)).size(24), 1);
-            Ui.Key stageBreak = instant("BREAK", () -> act(5)).icon(Ui.BOLT).size(18);
+            Ui.Key stageBreak = instant("BREAK", () -> act(5)).size(22);
             stageBreak.colors(Ui.FLASH, Ui.INK);
             cell(big, stageBreak, 1);
-            LinearLayout ends = weighted(lower, .8f);
+            LinearLayout ends = weighted(lower, .7f);
             pads[Style.INTRO] = instant("INTRO", () -> act(11)).size(16);
             pads[Style.ENDING] = instant("ENDING", () -> act(6)).size(16);
             cell(ends, pads[Style.INTRO], 1);
@@ -529,7 +529,7 @@ public class MainActivity extends Activity {
     private LinearLayout sheet(boolean fromLeft) {
         closeOverlay();
         FrameLayout shade = new FrameLayout(this);
-        shade.setBackgroundColor(0x99001B33);
+        shade.setBackgroundColor(0x992B1A05);
         shade.setOnClickListener(x -> closeOverlay());
         LinearLayout panel = column();
         panel.setClickable(true);
@@ -624,7 +624,7 @@ public class MainActivity extends Activity {
         screen.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
 
         View edge = new View(this);
-        edge.setBackgroundColor(0xFF7F9AB0);
+        edge.setBackgroundColor(0xFF9A8B68);
         screen.addView(edge, new LinearLayout.LayoutParams(-1, dp(2)));
         LinearLayout deck = column();
         this.deck = deck;
@@ -1210,7 +1210,6 @@ public class MainActivity extends Activity {
     private void changed() { saveDraft(); ui.post(this::refreshPage); }
 
     private void arrangePage(LinearLayout top, LinearLayout list) {
-        title(top);
         LinearLayout tools = fixed(top, 46);
         tools.setPadding(dp(8), 0, dp(8), 0);
         cell(tools, key("Infos : " + draft.bpm + " BPM " + draft.key, this::editInfos).size(14), 1.6f);

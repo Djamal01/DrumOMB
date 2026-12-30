@@ -50,7 +50,7 @@ sleep 4
 adb shell input keyevent 4
 sleep 2
 adb exec-out screencap -p > out/arrange.png
-adb shell input swipe 40 520 40 900 800
+adb shell input swipe 40 590 40 900 900
 sleep 2
 adb exec-out screencap -p > out/arrange-glisse.png
 

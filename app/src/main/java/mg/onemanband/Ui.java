@@ -80,7 +80,7 @@ public final class Ui {
     static void screw(Canvas c, Paint p, float cx, float cy, float r, float angle) {
         p.setStyle(Paint.Style.FILL);
         p.setShader(null);
-        p.setColor(0x55001B33);
+        p.setColor(0x552B1A05);
         c.drawCircle(cx, cy + r * .25f, r * 1.12f, p);
         p.setShader(new RadialGradient(cx - r * .35f, cy - r * .4f, r * 1.6f, new int[]{0xFFF6E3AE, 0xFFC29F54, 0xFF75592A}, null, Shader.TileMode.CLAMP));
         c.drawCircle(cx, cy, r, p);
@@ -214,9 +214,9 @@ public final class Ui {
             }
             // Usure : éclats et poussière, toujours aux mêmes endroits.
             java.util.Random wear = new java.util.Random(7);
-            for (int i = 0; i < 260; i++) {
+            for (int i = 0; i < 110; i++) {
                 float x = wear.nextFloat() * w, y = wear.nextFloat() * h, edge = Math.min(Math.min(x, w - x), Math.min(y, h - y));
-                p.setColor(edge < 14 * d ? 0x403A2A10 : enamel ? 0x1CF5E9C8 : 0x123A2A10);
+                p.setColor(edge < 14 * d ? 0x2A3A2A10 : enamel ? 0x14F5E9C8 : 0x0C3A2A10);
                 c.drawCircle(x, y, (wear.nextFloat() * (edge < 14 * d ? 1.8f : .9f) + .3f) * d, p);
             }
             if (screws) {
@@ -270,19 +270,19 @@ public final class Ui {
             p.setStyle(Paint.Style.FILL);
             p.setShader(null);
             // logement
-            p.setColor(0x40001B33);
+            p.setColor(0x402B1A05);
             c.drawRoundRect(new RectF(m - 2, m - 2, w - m + 2, h - m + 2), r + 2, r + 2, p);
             RectF body = new RectF(m, m + dp(this, 4) - depth, w - m, h - m - depth);
             p.setColor(0x66000000);
             c.drawRoundRect(new RectF(body.left, body.top + depth, body.right, body.bottom + depth), r, r, p);
             p.setColor(face);
             c.drawRoundRect(body, r, r, p);
-            p.setShader(new LinearGradient(0, body.top, 0, body.bottom, new int[]{0x70FFFFFF, 0x00FFFFFF, 0x1F001B33}, null, Shader.TileMode.CLAMP));
+            p.setShader(new LinearGradient(0, body.top, 0, body.bottom, new int[]{0x70FFFFFF, 0x00FFFFFF, 0x1F2B1A05}, null, Shader.TileMode.CLAMP));
             c.drawRoundRect(body, r, r, p);
             p.setShader(null);
             boolean lamp = led != 0 && body.height() > dp(this, 34);
             if (lamp) {
-                p.setColor(0x55001B33);
+                p.setColor(0x552B1A05);
                 c.drawCircle(w / 2, body.top + dp(this, 9), dp(this, 4), p);
                 p.setColor(available ? led : 0xFFA89E88);
                 c.drawCircle(w / 2, body.top + dp(this, 9), dp(this, 3), p);
@@ -328,7 +328,7 @@ public final class Ui {
             float cx = w / 2, cy = (h - label) / 2, r = Math.min(w * .44f, (h - label) * .47f);
             p.setStyle(Paint.Style.FILL);
             p.setShader(null);
-            p.setColor(0x55001B33);
+            p.setColor(0x552B1A05);
             c.drawCircle(cx, cy + r * .12f, r, p);
             Path nut = new Path();
             for (int i = 0; i < 8; i++) {
@@ -383,7 +383,7 @@ public final class Ui {
                 c.drawLine(cx + (float) Math.cos(a) * r * .86f, cy + (float) Math.sin(a) * r * .86f, cx + (float) Math.cos(a) * r, cy + (float) Math.sin(a) * r, p);
             }
             p.setStyle(Paint.Style.FILL);
-            p.setColor(0x55001B33);
+            p.setColor(0x552B1A05);
             c.drawCircle(cx, cy + r * .1f, r * .74f, p);
             p.setColor(0xFF26211B);
             c.drawCircle(cx, cy, r * .74f, p);
@@ -447,7 +447,7 @@ public final class Ui {
             c.drawRoundRect(new RectF(x - dp(this, 3), pad, x + dp(this, 3), pad + span), 4, 4, p);
             float y = pad + span * (1 - value / max);
             RectF cap = new RectF(x - dp(this, 14), y - dp(this, 12), x + dp(this, 14), y + dp(this, 12));
-            p.setColor(0x55001B33);
+            p.setColor(0x552B1A05);
             c.drawRoundRect(new RectF(cap.left, cap.top + 6, cap.right, cap.bottom + 6), 6, 6, p);
             p.setShader(new LinearGradient(0, cap.top, 0, cap.bottom, new int[]{0xFFFFFFFF, 0xFFB4AA92, 0xFFF4EEDF, 0xFF9A8F78}, null, Shader.TileMode.CLAMP));
             c.drawRoundRect(cap, 6, 6, p);
