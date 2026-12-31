@@ -32,6 +32,19 @@ jobs:
       - if: success()
         uses: actions/upload-artifact@v4
         with: { name: DrumOMB-apk, path: out/DrumOMB.apk }
+      # Rythmes joués par des batteurs : Groove MIDI Dataset, Google Magenta, licence CC BY 4.0.
+      - name: Fabriquer les rythmes
+        if: success()
+        continue-on-error: true
+        run: |
+          set -eo pipefail
+          mkdir -p gmd classes
+          curl -fsSL -o gmd/midi.zip https://storage.googleapis.com/magentadata/datasets/groove/groove-v1.0.0-midionly.zip
+          echo "651cbc524ffb891be1a3e46d89dc82a1cecb09a57c748c7b45b844c4841dcc1e  gmd/midi.zip" | sha256sum -c
+          unzip -q gmd/midi.zip -d gmd
+          S=app/src/main/java/mg/onemanband
+          javac -encoding utf-8 -d classes $(ls $S/*.java | grep -v -e MainActivity -e MidiPedal -e '/Ui.java') tools/gmd/Gmd.java
+          java -cp classes Gmd gmd/groove RAONA-rythmes-batteurs.zip | tee out/rythmes.txt
       - name: Activer l'émulateur
         if: success()
         run: |
@@ -59,4 +72,6 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           cp app/build/outputs/apk/debug/app-debug.apk DrumOMB.apk
-          gh release create "build-${{ github.run_number }}" DrumOMB.apk --title "RAONA build ${{ github.run_number }}" --notes "APK à installer : DrumOMB.apk" --latest
+          files=DrumOMB.apk
+          if [ -f RAONA-rythmes-batteurs.zip ]; then files="$files RAONA-rythmes-batteurs.zip"; fi
+          gh release create "build-${{ github.run_number }}" $files --title "RAONA build ${{ github.run_number }}" --latest --notes "APK à installer : DrumOMB.apk. Rythmes (RAONA-rythmes-batteurs.zip) adaptés du Groove MIDI Dataset de Google Magenta, licence CC BY 4.0 : https://magenta.tensorflow.org/datasets/groove (découpés, renommés et convertis au format RAONA)."
