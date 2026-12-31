@@ -1052,6 +1052,11 @@ public class MainActivity extends Activity {
                     while (items.size() > 12) items.remove(items.size() - 1);
                 }
             }
+            if (facet > 0 && !value.isEmpty() && !items.isEmpty()) {
+                List<Library.Item> group = new ArrayList<>(items);
+                top.addView(key("Supprimer « " + value + " » (" + group.size() + ")", () -> deleteGroup(dir, group)).size(13),
+                    new LinearLayout.LayoutParams(-1, dp(40)));
+            }
         }
         View edge = new View(this);
         edge.setBackgroundColor(0xFFBBAC8A);
@@ -1200,6 +1205,24 @@ public class MainActivity extends Activity {
         else if (dir.equals(Library.MAPS)) { loadMap(id); say(mapEnabled ? "Mapping actif" : "Mapping choisi (désactivé dans Réglages)"); refreshPage(); }
         else if (dir.equals(Library.SONGS)) { liveSet.clear(); loadSong(id); }
         else { setId = id; go(ONE_SET); }
+    }
+
+    /** Supprime d'un coup tous les éléments affichés par le filtre. */
+    private void deleteGroup(String dir, List<Library.Item> group) {
+        new AlertDialog.Builder(this).setMessage("Supprimer définitivement les " + group.size() + " éléments « " + value + " » ?")
+            .setPositiveButton("Supprimer", (x, y) -> {
+                stopPreview();
+                boolean current = false;
+                for (Library.Item i : group) {
+                    current |= i.id.equals(styleId);
+                    lib.delete(dir, i.id);
+                    banks.remove(i.id);
+                }
+                if (current) { freeMode(); loadStyle(""); }
+                value = "";
+                refreshPage();
+            })
+            .setNegativeButton("Annuler", null).show();
     }
 
     private void options(String dir, Library.Item item) {
